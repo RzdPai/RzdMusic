@@ -974,6 +974,8 @@ export struct NowPlayingFeedPage {
   private followInFlight: boolean = false;
   /** 本次跟随的目标下标：只有"落到的正是它"才算回声（滑到别的下标说明是用户操作）。 */
   private followTarget: number = -1;
+  /** 正在动画过去的目标下标（`onAnimationStart` 写入，`@Monitor('currentIndex')` 读它去重取色）。 */
+  private pendingAnimationIndex: number = -1;
   /** 加载中（空态/加载态的二选一）。 */
   @Local feedLoading: boolean = true;
   /** 已经加载的是哪条通道。 */
@@ -1120,6 +1122,14 @@ export struct NowPlayingFeedPage {
    */
   @Monitor('currentIndex')
   onFeedIndexChanged(): void {
+    // ★ P4（2026-11-29）：`Swiper.onAnimationStart` 已经在**动画开始**时按目标页切过色，
+    //   `onChange`（动画结束）再到这儿会重复算一遍 —— 真机上表现为"换歌那一瞬间闪一下"。
+    //   ⇒ 若这一下标正是刚才动画的目标，说明色已经切好，这里只清标记、不重复取色。
+    if (this.pendingAnimationIndex === this.currentIndex) {
+      this.pendingAnimationIndex = -1;
+      return;
+    }
+    this.pendingAnimationIndex = -1;
     this.refreshCardColor();
   }
 
@@ -3669,6 +3679,7 @@ export struct NowPlayingFeedPage {
             // ★★★ 2026-10-25（甲方：「效果还是不对」）：`onChange` 是**滑完**才回调 ⇒ 只能切完再变色。
             .onAnimationStart((index: number, targetIndex: number): void => {
               // 动画一开始：整页色切到目标页（命中窗口缓存 ⇒ 无跳变）
+              this.pendingAnimationIndex = targetIndex;
               this.applyTintForIndex(targetIndex);
               // 同时把窗口滚到新的当前页（当前 ±2），供下一次滑动使用
               void this.prepareWindow(targetIndex, 2);
