@@ -2312,7 +2312,12 @@ export struct NowPlayingFeedPage {
         this.followInFlight = true;
         this.followAtMs = Date.now();
         Logger.info(RZD_TAG, `feed follow idx=${index} from=${this.currentIndex}`);
-        this.feedController.changeIndex(index);
+        // ★★★ 2026-11-29（用户："停在这个页面的时候，它自动切换下一首的时候，没有上滑的效果，
+        //   而是直接就切换了"）：**根因就是这里少了第二个参数**。
+        //   `SwiperController.changeIndex(index, useAnimation?)` 的 `useAnimation` 默认 **false**
+        //   ⇒ 程序化换页是**直接跳**（手滑有动画是因为那是 Swiper 自己的手势动画）。
+        //   ⇒ 传 `true`：自动续播也走 Swiper 的翻页动画（时长由 `.duration(280)` 决定）。
+        this.feedController.changeIndex(index, true);
       } else {
         this.currentIndex = index;
         Logger.info(RZD_TAG, `feed follow sync idx=${index}`);
@@ -2528,7 +2533,8 @@ export struct NowPlayingFeedPage {
   /** 壳层点了当前页签：回到第一屏。 */
   @Monitor('scrollTopCommand')
   onScrollTopCommand(): void {
-    this.feedController.changeIndex(0);
+    // 2026-11-29：同样补 `useAnimation`（点当前页签回到第一屏，也该是"滑上去"而不是瞬移）
+    this.feedController.changeIndex(0, true);
   }
 
   // ─────────────────────────── 版式 ───────────────────────────
