@@ -963,10 +963,17 @@ export struct NowPlayingFeedPage {
   private cardColorJobSeq: number = 0;
   /** 组件是否还挂着（异步回来时页面可能已经销毁）。 */
   private feedAlive: boolean = true;
-  /** 自动跟随进行中：changeIndex 的回声不要再触发一次跟随。 */
+  /**
+   * 自动跟随进行中：`changeIndex()` 引起的那一次 `onChange` 是**自己的回声**，不要再起播。
+   *
+   * ★★★ 2026-11-29（P2 重构）：原来还有一条 `followAtMs`（距上次跟随 <400ms 就当回声丢掉）。
+   *   那个时间窗是**双真相源**的补丁：它会误吞用户紧随其后的真实滑动（连滑第二下丢跟随），
+   *   也会在自动续播时把用户滑动当成回声。现在回声判据改成**下标相等**
+   *   （`index === followTarget`），时间窗删除。
+   */
   private followInFlight: boolean = false;
-  /** 上次自动跟随的时间戳（ms），用于去抖。 */
-  private followAtMs: number = 0;
+  /** 本次跟随的目标下标：只有"落到的正是它"才算回声（滑到别的下标说明是用户操作）。 */
+  private followTarget: number = -1;
   /** 加载中（空态/加载态的二选一）。 */
   @Local feedLoading: boolean = true;
   /** 已经加载的是哪条通道。 */
@@ -1575,12 +1582,14 @@ export struct NowPlayingFeedPage {
         `refetch round=${this.feedRefetchRounds} max=${FEED_MAX_REFETCH_ROUNDS} origin=${this.feedOriginName()} ` +
           `src=${this.svcSource()} raw=${rows === undefined ? 0 : rows.length} added=${added.length} ` +
           `total=${this.feedSource.totalCount()} streak=${this.feedEmptyStreak}`);
-      // ★★ 队列同步：feed 变长的同时，**全局播放队列也要跟着变长** —— 否则
-      //    `MediaService.playNext()` 读到的是旧的队列长度，播完最后一首会 **wrap 回第 0 首**
-      //    （用户听到的还是旧的那一批）。详见 {@link syncQueueWithNewRows}。
-      //    ⚠️ 只在"到底之后再拉一批"这条路上做：真翻页（`fetchBoardPage`）时队列在别的路径上
-      //      自有它的口径，这里不掺和。
-      if (added.length > 0 && this.isRefetchRound) {
+      // ★★★ P3（2026-11-29 重构）：**任何**追加都要同步播放队列，不再只管"到底再拉一批"那一路。
+      //
+      //   为什么必须全同步：`playAt()` 判"队列是不是屏幕上这一份"用的是
+      //   `queueMatchesFeed()`（比总长度 + 逐项 key）。以前真翻页（`fetchBoardPage`）追加后
+      //   队列没跟着长 ⇒ 这个判据**恒为假** ⇒ 之后每次换歌都走 `playList(整份队列)` 重建队列，
+      //   等于把 20 首歌词并发重拉一遍，还可能打断正在播的歌。
+      //   现在"屏幕顺序 == 队列顺序"始终成立，换歌只会走轻量的 `loadAsset` 分支。
+      if (added.length > 0) {
         this.syncQueueWithNewRows(added);
       }
       this.feedEmptyStreak = added.length === 0 ? this.feedEmptyStreak + 1 : 0;
@@ -1774,7 +1783,8 @@ export struct NowPlayingFeedPage {
   }
   private syncQueueWithNewRows(fresh: RecommendPrivateSongUi[]): void {
     if (!this.queueWasFeed) {
-      Logger.info(RZD_TAG, `refetch queue keep new=${fresh.length}`);
+      // 队列不是本页的（用户在别处起的播）⇒ 不擅自改别人的队列
+      Logger.info(RZD_TAG, `append queue keep new=${fresh.length} (queue not feed)`);
       return;
     }
     const songs: LXSearchSong[] = [];
@@ -1782,7 +1792,7 @@ export struct NowPlayingFeedPage {
       songs.push(this.toLxSong(fresh[i]));
     }
     const appended: number = OnlinePlayUtil.appendQueue(this.appState, songs);
-    Logger.info(RZD_TAG, `refetch queue add=${appended} total=${this.appState.getQueueLength()}`);
+    Logger.info(RZD_TAG, `append queue add=${appended} total=${this.appState.getQueueLength()}`);
   }
 
   /**
@@ -2251,13 +2261,58 @@ export struct NowPlayingFeedPage {
    * ★ **滑到哪就播哪**（用户 2026-10-15 原话）：真正起播的动作在 {@link playAt}
    *   （按"这首歌是不是已在播"去重，所以这里无脑调一次是安全的，不会重复起播）。
    */
+  /**
+   * **唯一的切歌入口**（P2 重构，2026-11-29）。
+   *
+   * 为什么要它：以前"用户手滑"和"播放器自动续播"是两条各写一半的路径，
+   * 双方都能改 `currentIndex`，只能靠 400ms 时间窗当回声闸 —— 连滑、自动续播、外部换队列
+   * 三者一交叉就错位。现在把方向显式区分：
+   *
+   * · `origin === 'user'`：用户手滑（`Swiper.onChange`）⇒ 只负责**切播放**（`playAt`）；
+   * · `origin === 'player'`：播放器换歌（`@Monitor('appState.selectIndex')`）⇒ 只负责
+   *   **让 Swiper 跟过去**（`changeIndex(idx, true)` 带动画），不起播。
+   *
+   * 回声判据：跟随前记下 `followTarget`，`onFeedChanged` 里只有"落到的正是它"才跳过 `playAt`。
+   * @param index 目标下标（越界会被夹到合法范围）
+   * @param origin 变更来源
+   */
+  private switchTo(index: number, origin: string): void {
+    const total: number = this.feedSource.totalCount();
+    if (total <= 0) {
+      return;
+    }
+    const target: number = index < 0 ? 0 : (index >= total ? total - 1 : index);
+    if (origin === 'user') {
+      // 用户手滑：`onFeedChanged` 已经把 currentIndex 写好，这里只负责起播
+      this.playAt(target);
+      return;
+    }
+    if (target === this.currentIndex) {
+      return;   // 已经在对的那一页（例如只换了地址、没换下标）
+    }
+    if (this.feedAlive && this.isOnScreen()) {
+      this.followInFlight = true;
+      this.followTarget = target;
+      Logger.info(RZD_TAG, `feed follow idx=${target} from=${this.currentIndex}`);
+      // ★ `useAnimation` 必须给 true（默认 false = 直接跳，用户 2026-11-29 报的就是这个）；
+      //   翻页时长由 Swiper 的 `.duration(280)` 决定。
+      this.feedController.changeIndex(target, true);
+      return;
+    }
+    // 不在屏上（切到别的页签 / 播放器在后台）：只同步下标，回来时直接显示正在播的那一首
+    this.currentIndex = target;
+    this.applyTintForIndex(target);
+    Logger.info(RZD_TAG, `feed follow sync idx=${target}`);
+  }
+
   private onFeedChanged(index: number): void {
     // 翻页落定后把取色窗口滚到新的当前页（当前 ±2）
     void this.prepareWindow(index, 2);
     this.currentIndex = index;
-    // 自动跟随已经落地：清标记，并且**不再重复发起播放**（声音已经在播这一首）。
-    const followLanding: boolean = this.followInFlight;
+    // 自动跟随已经落地：**只有"落到的正是跟随目标"才算回声**（见 followTarget 注释）。
+    const followLanding: boolean = this.followInFlight && index === this.followTarget;
     this.followInFlight = false;
+    this.followTarget = -1;
     const total: number = this.feedSource.totalCount();
     Logger.info(RZD_TAG,
       `swiper idx=${index} total=${total} page=${this.feedPage} exhausted=${this.feedExhausted} loop=${this.feedLoop} follow=${followLanding}`);
@@ -2285,10 +2340,8 @@ export struct NowPlayingFeedPage {
    */
   @Monitor('appState.selectIndex')
   onPlayingSongChanged(): void {
-    // 跟随进行中（自己引起的回声）或距上次跟随不足 400ms ⇒ 忽略
-    if (this.followInFlight || (Date.now() - this.followAtMs) < 400) {
-      return;
-    }
+    // ★ P2：这里**不再**用"跟随进行中 / 400ms 时间窗"早退 —— 播放器状态永远是最新的真相，
+    //   哪怕上一次跟随动画还没结束，也要按新的下标重新跟（否则快速切歌会停在中间那一页）。
     const cur: SongItem | undefined = this.appState.getCurrentSongItem();
     if (cur === undefined) {
       return;
@@ -2306,22 +2359,8 @@ export struct NowPlayingFeedPage {
     //   ⚠️ `changeIndex` 会触发 `onChange → onFeedChanged → playAt`，而 `playAt` 自带
     //   "已经在播这一首就 skip" 的闸（见 `isCurrentSong`）⇒ 不会重复起播/重播。
     if (index !== this.currentIndex) {
-      if (this.feedAlive && this.isOnScreen()) {
-        // 自触发闸：changeIndex → onChange → onFeedChanged 会把 currentIndex 改掉并调用 playAt；
-        // 这一步期间若再收到 selectIndex 变化，说明是这次跟随自己引起的回声，直接忽略。
-        this.followInFlight = true;
-        this.followAtMs = Date.now();
-        Logger.info(RZD_TAG, `feed follow idx=${index} from=${this.currentIndex}`);
-        // ★★★ 2026-11-29（用户："停在这个页面的时候，它自动切换下一首的时候，没有上滑的效果，
-        //   而是直接就切换了"）：**根因就是这里少了第二个参数**。
-        //   `SwiperController.changeIndex(index, useAnimation?)` 的 `useAnimation` 默认 **false**
-        //   ⇒ 程序化换页是**直接跳**（手滑有动画是因为那是 Swiper 自己的手势动画）。
-        //   ⇒ 传 `true`：自动续播也走 Swiper 的翻页动画（时长由 `.duration(280)` 决定）。
-        this.feedController.changeIndex(index, true);
-      } else {
-        this.currentIndex = index;
-        Logger.info(RZD_TAG, `feed follow sync idx=${index}`);
-      }
+      // 统一入口：`origin='player'` = 只让 Swiper 跟过去（**不起播**，声音已经在播这一首）
+      this.switchTo(index, 'player');
     }
     if (total - 1 - index > FEED_PREFETCH_REMAIN) {
       return;
