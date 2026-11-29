@@ -213,7 +213,15 @@ export class MediaService {
   private pauseOrigin: string = '';
   /** True after we've already attempted one cross-source fallback for the current track; prevents
    *  an infinite loop when the fallback source also fails AVPlayer. */
-  private hasFallbackOnce: boolean = false;
+  /**
+   * 本次"播放失败 → 降级重试"已经用掉的次数。
+   *
+   * ★ 2026-11-29：原来是 `hasFallbackOnce` 布尔（只重试一次），导致
+   *   「flac 播不了但 320k 能播」的歌直接被跳掉。现在按次数计，用尽才跳下一首。
+   */
+  private fallbackAttempts: number = 0;
+  /** 一次播放里最多允许几次"降音质/换源"重试（够走完 flac→320k→128k）。 */
+  private static readonly MAX_FALLBACK_ATTEMPTS: number = 3;
   /** Playback URL that failed last; the fallback must never hand it back. */
   private failedUrl: string = '';
   /** Quality id that failed last; skipped when rebuilding the retry chain. */
@@ -332,21 +340,26 @@ export class MediaService {
         appendPlayLog('[播放] recover timer, cancelled');
         return;
       }
-      appendPlayLog('[播放] recover timer, fallback retry hasFallbackOnce=' + this.hasFallbackOnce);
-      if (this.hasFallbackOnce) {
-        // 已经跨源重试过一次仍失败，跳到列表下一首，避免死循环
-        appendPlayLog('[播放] fallback exhausted, next');
+      appendPlayLog('[播放] recover timer, fallback attempt=' + this.fallbackAttempts);
+      if (this.fallbackAttempts >= MediaService.MAX_FALLBACK_ATTEMPTS) {
+        // ★ 2026-11-29（用户："当前音源的音质不能播放，但下一个音质是能播放的，
+        //   现在我们换源之后不会再回来了"）：**不再"只重试一次"**。
+        //   以前 `hasFallbackOnce` 一次就 `playNext()`，于是"降一档还能播"的歌直接被跳过。
+        //   现在允许连续降级（默认 3 次：够走完 flac→320k→128k），用完才跳下一首。
+        appendPlayLog('[播放] fallback exhausted attempts=' + this.fallbackAttempts + ', next');
         this.errorRecoveryPending = false;
-        this.hasFallbackOnce = false;
+        this.fallbackAttempts = 0;
         this.playNextAuto(true);
         return;
       }
-      this.hasFallbackOnce = true;
+      this.fallbackAttempts++;
+      appendPlayLog('[播放] fallback attempt ' + this.fallbackAttempts + '/' +
+        MediaService.MAX_FALLBACK_ATTEMPTS);
       this.retryCurrentSongWithFallback().catch((err: Object): void => {
         // 兜底：恢复链路任何未捕获异常都不能让播放器卡死
         appendPlayLog('[播放] recover chain error: ' + JSON.stringify(err).substring(0, 120));
         this.errorRecoveryPending = false;
-        this.hasFallbackOnce = false;
+        this.fallbackAttempts = 0;
         this.playNextAuto(true);
       });
     }, 500);
@@ -365,7 +378,7 @@ export class MediaService {
     const current: SongItem | undefined = appState.getCurrentSongItem();
     if (current === undefined || current.source.length === 0) {
       this.errorRecoveryPending = false;
-      this.hasFallbackOnce = false;
+      this.fallbackAttempts = 0;
       this.playNextAuto(true);
       return;
     }
@@ -380,7 +393,7 @@ export class MediaService {
       // 跨源/跨脚本 fallback 全部失败，直接跳到下一首
       appendPlayLog('[播放] fallback failed, next');
       this.errorRecoveryPending = false;
-      this.hasFallbackOnce = false;
+      this.fallbackAttempts = 0;
       this.playNextAuto(true);
       return;
     }
@@ -622,7 +635,7 @@ export class MediaService {
         Logger.info(TAG, 'AVPlayer state playing called.');
         this.state = AudioPlayerState.PLAY;
         // 播放成功：清除跨源 fallback 守门标志与失败记录，下一次播放失败时允许重新跨源
-        this.hasFallbackOnce = false;
+        this.fallbackAttempts = 0;
         this.failedUrl = '';
         this.failedQuality = '';
         this.errorRecoveryPending = false;

@@ -750,18 +750,16 @@ export function getQualityChain(preferred: string, source: string): string[] {
   for (let i: number = start >= 0 ? start : 0; i < STANDARD_LADDER.length; i++) {
     ladder.push(STANDARD_LADDER[i]);
   }
+  // ★★★ 2026-11-29（用户："当前音源的音质不能播放，但是下一个音质是能播放的，
+  //   现在我们换源之后不会再回来了"）：
+  //   这里原来会**按脚本声明的档位过滤**降级链 —— 脚本声明的档位常常偏低/不全
+  //   （`#1` 只声明 `flac24bit` 的源，链里就只有一档），一旦这档失败，
+  //   同一音源就没有"下一档"可试了 ⇒ 直接换源，用户明明知道 320k 能播也轮不到。
+  //   ⇒ 降级链**不再过滤**：从首选档起，把标准阶梯一路带上；声明只用于日志参考。
   const declared: string[] | null = declaredQualitys(source);
-  let standard: string[] = ladder;
+  const standard: string[] = ladder;
   if (declared !== null) {
-    const filtered: string[] = [];
-    for (let i: number = 0; i < ladder.length; i++) {
-      if (declared.indexOf(ladder[i]) >= 0) {
-        filtered.push(ladder[i]);
-      }
-    }
-    if (filtered.length > 0) {
-      standard = filtered;
-    }
+    appendPlayLog('[回退链] declared=' + declared.join(',') + ' ladder=' + standard.join(','));
   }
   const out: string[] = [];
   if (EXTENDED_QUALITIES.indexOf(preferred) >= 0) {
@@ -1325,7 +1323,37 @@ export async function resolveMusicUrlWithFallback(source: string, songId: string
     : await PlaybackPreferenceService.resolveDefaultQuality();
   const activeAtStart: string = activeSourceId();
   // ★ B2/B3 唯一回退链：顺序完全由 buildCandidateChain() 决定（同平台源优先 → 换平台按音质）
-  const cands: FallbackCandidate[] = buildCandidateChain(preferred, lookupPlatform, mfOrigin);
+  let cands: FallbackCandidate[] = buildCandidateChain(preferred, lookupPlatform, mfOrigin);
+  // ★★★ 2026-11-29（用户：「可以选择音质优先还是播放优先」）：
+  //   · 播放优先（0，默认）：候选顺序原样，每个候选内部**把音质一路降到底**；
+  //   · 音质优先（1）：先用当前音质把所有候选试一遍，再降一档、再试一遍……
+  //     实现方式是**把候选按档位展开**（外层档位、内层候选），循环体一个字都不用改，
+  //     只在取链时限定"这一档"（见下面的 chainFor 判断）。
+  const qualityFirst: boolean = MusicStoreService.getInstance().getFallbackStrategy() === 1;
+  if (qualityFirst && cands.length > 0) {
+    const tiers: string[] = getQualityChain(preferred, lookupPlatform);
+    const expanded: FallbackCandidate[] = [];
+    for (let t: number = 0; t < tiers.length; t++) {
+      for (let i: number = 0; i < cands.length; i++) {
+        const base: FallbackCandidate = cands[i];
+        // 插件候选与档位无关（插件自己选档），只在第一档出现一次
+        if (base.isMf && t > 0) {
+          continue;
+        }
+        const step: FallbackCandidate = new FallbackCandidate();
+        step.scriptId = base.scriptId;
+        step.scriptName = base.scriptName;
+        step.platform = base.platform;
+        step.scriptPlatform = base.scriptPlatform;
+        step.platformSwitched = base.platformSwitched;
+        step.isMf = base.isMf;
+        step.quality = tiers[t];
+        expanded.push(step);
+      }
+    }
+    cands = expanded;
+    appendPlayLog('[回退链] quality-first tiers=' + tiers.join('>') + ' steps=' + cands.length);
+  }
   // ★ 2026-11-09：**先建链再等引擎** —— 用户把 MusicFree 插件排在第一位时，
   //   起播根本不需要 LX 引擎，等它 4s 纯属白等。只有第一个候选是 LX 脚本才等。
   //   （后面若从插件回退到脚本，`switchToScript()` 自己会等 init。）
@@ -1406,7 +1434,9 @@ export async function resolveMusicUrlWithFallback(source: string, songId: string
       }
     }
     attempted++;
-    const chain: string[] = getQualityChain(c.quality, c.platform);
+    // 音质优先模式：每一步只试**当前这一档**（降级由外层档位循环负责）；
+    // 播放优先模式：把这个候选的音质一路降到底（2026-11-29 起链不再按脚本声明过滤）。
+    const chain: string[] = qualityFirst ? [c.quality] : getQualityChain(c.quality, c.platform);
     const key: string = c.scriptPlatform.length > 0 ? c.scriptPlatform : c.platform;
     appendPlayLog('[回退链] try #' + i + ' ' + c.scriptName + '/' + c.platform +
       (key !== c.platform ? '(脚本键=' + key + ')' : '') + '/' + c.quality +

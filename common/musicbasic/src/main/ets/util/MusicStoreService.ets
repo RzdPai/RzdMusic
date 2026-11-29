@@ -145,6 +145,7 @@ const KEY_CONCERT_TOKEN_AT: string = 'concert_token_at';
 const KEY_LYRIC_FPS: string = 'lyric_fps';
 const KEY_LYRIC_CENTER: string = 'lyric_center';
 const KEY_LYRIC_BLUR: string = 'lyric_blur';
+const KEY_FALLBACK_STRATEGY: string = 'fallback_strategy';
 const KEY_CROSS_SCRIPT_FALLBACK: string = 'cross_script_fallback';
 /** 音源脚本参与依次调用的顺序（JSON 字符串数组，空=全部按导入顺序）。 */
 const KEY_SOURCE_SCRIPT_ORDER: string = 'source_script_order';
@@ -833,6 +834,34 @@ export class MusicStoreService {
       }
     }
     store.putSync(KEY_SOURCE_ROW_ORDER, JSON.stringify(cleaned));
+    store.flush();
+  }
+
+  /**
+   * 播放失败时的回退策略（用户 2026-11-29 定稿）。
+   *
+   * - `0` = **播放优先**（默认）：同一音源先把音质一路降到底，再换源；
+   * - `1` = **音质优先**：先用当前音质把所有音源试一遍，再降一档、再试一遍……
+   *
+   * 两种策略都保证"全部试完才报失败"，区别只在**外层循环是音质还是音源**。
+   * @returns 0 / 1
+   */
+  public getFallbackStrategy(): number {
+    const store = this.getStore();
+    if (store === undefined) {
+      return 0;
+    }
+    const v: number = store.getSync(KEY_FALLBACK_STRATEGY, 0) as number;
+    return v === 1 ? 1 : 0;
+  }
+
+  /** 保存回退策略（0 播放优先 / 1 音质优先）。 */
+  public setFallbackStrategy(strategy: number): void {
+    const store = this.getStore();
+    if (store === undefined) {
+      return;
+    }
+    store.putSync(KEY_FALLBACK_STRATEGY, strategy === 1 ? 1 : 0);
     store.flush();
   }
 
