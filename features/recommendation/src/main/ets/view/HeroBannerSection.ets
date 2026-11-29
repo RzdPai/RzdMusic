@@ -757,11 +757,22 @@ owPlayingCoverUrl），**不是**实时读在播歌曲 ——
           .height(StyleConstants.FULL_HEIGHT)
           .objectFit(ImageFit.Cover)
       } else {
-        Column()
-          .width(StyleConstants.FULL_WIDTH)
-          .height(StyleConstants.FULL_HEIGHT)
-          .backgroundColor(index === 0 ? '#3A4A68' : index === 1 ? '#2E4A78' :
-            index === 2 ? '#4A3A68' : '#2B3F5C')
+        // ★ 2026-11-29：缺封面时给**统一占位图**（不再是深色块）+ 一层浅色蒙版，
+        //   这样"某张卡的某个格子还没补到封面"和"整块还没数据"看起来是同一套语言。
+        Stack() {
+          Image($r('app.media.ic_avatar1'))
+            .width(StyleConstants.FULL_WIDTH)
+            .height(StyleConstants.FULL_HEIGHT)
+            .objectFit(ImageFit.Cover)
+            .alt($r('app.media.ic_avatar1'))
+          Column()
+            .width(StyleConstants.FULL_WIDTH)
+            .height(StyleConstants.FULL_HEIGHT)
+            .backgroundColor(index === 0 ? '#663A4A68' : index === 1 ? '#662E4A78' :
+              index === 2 ? '#664A3A68' : '#662B3F5C')
+        }
+        .width(StyleConstants.FULL_WIDTH)
+        .height(StyleConstants.FULL_HEIGHT)
       }
     }
     .layoutWeight(1)
@@ -928,7 +939,13 @@ owPlayingCoverUrl），**不是**实时读在播歌曲 ——
     //   之前卡片先画出来、封面异步补完再刷新，用户看到的就是"过一会儿突然换图"。
     //   现在等首页列表的封面全部就绪（`dailySongsReady`）再画，几张卡连同
     //   四宫格、歌名一起出现，没有中途跳变。
-    if (!this.recommendViewModel.dailySongsReady) {
+    // ★★★ 2026-11-29（用户："虽然有占位图了，但为什么看起来不像一个个加载、像全部一起替换"）：
+    //   原来这里用 `dailySongsReady`（= **所有**封面补完）当门 ⇒ 5 张卡在同一帧一起换成真卡，
+    //   观感就是"全部一起替换"。现在改成只用"有没有卡片数据"当门：
+    //   · 没数据 ⇒ 5 张占位图；
+    //   · 有数据 ⇒ 立刻画真卡，**每张卡/每个四宫格格子自己缺封面就显示占位图**，
+    //     谁先补到谁先换（`ForEach` 的 key 里带了 `dailyCovers`，单个格子换了就重绘）。
+    if (this.recommendViewModel.heroCards.length === 0) {
       Scroll() {
         Row({ space: new BreakpointType(8, 12, 16, 16).getValue(this.breakpointEnv.widthBreakpoint) }) {
           ForEach([0, 1, 2, 3, 4], (_index: number) => {
