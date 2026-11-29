@@ -2005,6 +2005,8 @@ export class MediaService {
     const opts: FallbackOptions = new FallbackOptions();
     opts.excludeUrl = this.failedUrl;
     opts.excludeQuality = this.failedQuality;
+    // ★ 2026-11-29：播放走「平台 × 音源 × 音质」三轴顺序（下载仍走旧候选链）
+    opts.orderedStrategy = true;
     // 与「播放失败自动跨音源脚本」同一开关：同时控制跨平台搜索
     const allowFb: boolean = MusicStoreService.getInstance().getCrossScriptFallback();
     opts.allowScriptSwitch = allowFb;

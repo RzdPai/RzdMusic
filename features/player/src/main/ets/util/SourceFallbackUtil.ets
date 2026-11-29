@@ -4,6 +4,7 @@ import { lxSearch, LXSearchSong } from '../source/LXMusicSDK';
 import { musicFreeApisForPlatform } from '../source/MusicFreeAdapter';
 import { LXUserApiInfo, LXUserApiSourceInfo } from '../source/Interface';
 import { lxSourceManager } from '../source/LXSourceManager';
+import { platformRegistry } from './PlatformRegistry';
 import { markProbeFail, markProbeOk } from './LxQualityProbe';
 import { isLxPlatform, isMfPlatformId, mfApiIdOf, normalizePlatformId, platformIdFromLabel, platformLabel } from './SourceDeclaredInfo';
 
@@ -180,6 +181,17 @@ export class FallbackOptions {
    *   回退链会按播放偏好从 128k 起步 —— 用户选的档位被静默忽略，落盘内容也因此降级。
    */
   preferredQuality: string = '';
+  /**
+   * 是否走**新的「平台 × 音源 × 音质」三轴顺序解析**（2026-11-29 用户定稿）。
+   *
+   * 为 true 时 `resolveMusicUrlWithFallback` 先走 {@link resolveOrderedFallback}：
+   * · 平台 = 用户在「平台管理」里勾选的平台（且脚本声明支持）；
+   * · 音源 = 用户导入并勾选的脚本；
+   * · 音质 = 从**用户当前网络（WiFi / 移动数据）选择的档位**开始往下；
+   * 顺序由 `fallback_strategy` 决定（播放优先 / 音质优先）。
+   * 下载路径不置它，仍走原来的候选链（行为不变）。
+   */
+  orderedStrategy: boolean = false;
 }
 
 export class UrlResolveOutcome {
@@ -1322,6 +1334,16 @@ export async function resolveMusicUrlWithFallback(source: string, songId: string
   const preferred: string = opts.preferredQuality.length > 0 ? opts.preferredQuality
     : await PlaybackPreferenceService.resolveDefaultQuality();
   const activeAtStart: string = activeSourceId();
+  // ★★★ 2026-11-29（用户定稿"平台 × 音源 × 音质"三轴顺序）：播放路径先走这条；
+  //   命中不了再落到旧的候选链兜底（插件回退 / 未声明平台硬试等能力都还在旧链里）。
+  if (opts.orderedStrategy) {
+    const ordered: UrlResolveOutcome | null = await resolveOrderedFallback(source, songId, name, singer,
+      preferred, onNotice, opts);
+    if (ordered !== null) {
+      return ordered;
+    }
+    appendPlayLog('[回退链] ordered no hit, fallback to legacy chain');
+  }
   // ★ B2/B3 唯一回退链：顺序完全由 buildCandidateChain() 决定（同平台源优先 → 换平台按音质）
   let cands: FallbackCandidate[] = buildCandidateChain(preferred, lookupPlatform, mfOrigin);
   // ★★★ 2026-11-29（用户：「可以选择音质优先还是播放优先」）：
@@ -1487,6 +1509,202 @@ export async function resolveMusicUrlWithFallback(source: string, songId: string
     ? (switchFailed > 0 ? 'engine-not-ready' : 'all-skipped')
     : 'all-failed';
   return failed;
+}
+
+/**
+ * 「平台 × 音源 × 音质」三轴解析（2026-11-29 用户定稿）。
+ *
+ * ## 术语（用户口径）
+ * · **平台** = 酷我/酷狗/咪咕/网易/汽水/QQ 等 —— **只算用户在「平台管理」里勾选的那些**；
+ * · **音源** = 用户自己导入的音源脚本（按勾选顺序，第一个是默认源）；
+ * · **音质** = 从**用户当前网络（WiFi / 移动数据）选择的档位**开始往下（`getQualityChain`）。
+ *   之所以从"用户选的档"起步而不是"脚本声明的最高档"：脚本声明的音质常比实际偏低，
+ *   按声明取档会把本来能播的高档直接跳过。
+ *
+ * ## 两种顺序（`fallback_strategy`）
+ * · **播放优先(0)**：脚本 → 平台 → 音质。当前平台把音质降到底 → 换下一个平台（同样逐档降）
+ *   → 全部平台都不行才换下一个脚本。
+ * · **音质优先(1)**：音质 → 平台 → 脚本。当前音质把所有平台（每个平台再按脚本顺序）试一遍，
+ *   全都没返回才降一档，重复。
+ *
+ * 候选约束：**只用脚本自己声明支持的平台**（`api.sources` 的键，含别名归一化）。
+ * @param preferred 起始音质（用户当前网络档位）
+ * @param originPlatform 歌曲所属平台（同平台走 songId 直取，其它平台按歌名搜索）
+ * @returns 有序步骤（空数组 = 没有可用候选）
+ */
+function buildOrderedSteps(preferred: string, originPlatform: string): OrderedStep[] {
+  const out: OrderedStep[] = [];
+  const apis: LXUserApiInfo[] = orderedScripts();
+  if (apis.length === 0) {
+    return out;
+  }
+  // 用户勾选 + 拖动排序后的平台（顺序即用户偏好）
+  const enabled: string[] = platformRegistry.sortIds(platformRegistry.enabledIds(apis));
+  // 同平台优先：把歌曲所属平台提到最前面（它排第一才能在"播放优先"里先降音质）
+  const platforms: string[] = [];
+  if (originPlatform.length > 0) {
+    platforms.push(originPlatform);
+  }
+  for (let i: number = 0; i < enabled.length; i++) {
+    if (enabled[i] !== originPlatform) {
+      platforms.push(enabled[i]);
+    }
+  }
+  const ladder: string[] = getQualityChain(preferred, originPlatform);
+  const strategy: number = MusicStoreService.getInstance().getFallbackStrategy();
+  const push = (script: LXUserApiInfo, platform: string, key: string, quality: string,
+    search: boolean): void => {
+    const step: OrderedStep = new OrderedStep();
+    step.scriptId = script.id;
+    step.scriptName = script.name;
+    step.platform = platform;
+    step.scriptKey = key;
+    step.quality = quality;
+    step.search = search;
+    out.push(step);
+  };
+  if (strategy === 1) {
+    // 音质 → 平台 → 脚本
+    for (let q: number = 0; q < ladder.length; q++) {
+      for (let p: number = 0; p < platforms.length; p++) {
+        const platform: string = platforms[p];
+        for (let i: number = 0; i < apis.length; i++) {
+          const api: LXUserApiInfo = apis[i];
+          if (api.kind === 'mf') {
+            continue;   // 插件不参与六平台三轴链（用户 2026-11-09 定稿）
+          }
+          const keys: string[] = declaredKeysFor(api, platform);
+          if (keys.length === 0) {
+            continue;   // 该脚本没声明这个平台 ⇒ 不进候选
+          }
+          for (let k: number = 0; k < keys.length; k++) {
+            push(api, platform, keys[k], ladder[q], platform !== originPlatform);
+          }
+        }
+      }
+    }
+    return out;
+  }
+  // 播放优先：脚本 → 平台 → 音质
+  for (let i: number = 0; i < apis.length; i++) {
+    const api: LXUserApiInfo = apis[i];
+    if (api.kind === 'mf') {
+      continue;
+    }
+    for (let p: number = 0; p < platforms.length; p++) {
+      const platform: string = platforms[p];
+      const keys: string[] = declaredKeysFor(api, platform);
+      if (keys.length === 0) {
+        continue;
+      }
+      for (let k: number = 0; k < keys.length; k++) {
+        for (let q: number = 0; q < ladder.length; q++) {
+          push(api, platform, keys[k], ladder[q], platform !== originPlatform);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** 有序解析里的一个步骤。 */
+class OrderedStep {
+  scriptId: string = '';
+  scriptName: string = '';
+  platform: string = '';
+  scriptKey: string = '';
+  quality: string = '';
+  /** true = 换平台，需要按歌名/歌手搜索（原平台直接用 songId）。 */
+  search: boolean = false;
+}
+
+/** 用户勾选的脚本（按勾选顺序；空配置时回退成全部已导入脚本）。 */
+function orderedScripts(): LXUserApiInfo[] {
+  const all: LXUserApiInfo[] = lxSourceManager.getApiList();
+  if (all.length === 0) {
+    return [];
+  }
+  let orderIds: string[] = MusicStoreService.getInstance().getSourceScriptOrder();
+  if (orderIds.length === 0 && !MusicStoreService.getInstance().hasSourceScriptOrderConfig()) {
+    orderIds = [];
+    for (let i: number = 0; i < all.length; i++) {
+      if (all[i].id !== undefined && all[i].id.length > 0) {
+        orderIds.push(all[i].id);
+      }
+    }
+  }
+  const out: LXUserApiInfo[] = [];
+  for (let i: number = 0; i < orderIds.length; i++) {
+    for (let j: number = 0; j < all.length; j++) {
+      if (all[j].id === orderIds[i]) {
+        out.push(all[j]);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * 按 {@link buildOrderedSteps} 的步骤顺序逐个尝试（播放路径专用）。
+ * @returns 命中结果；全失败返回 null
+ */
+async function resolveOrderedFallback(source: string, songId: string, name: string, singer: string,
+  preferred: string, onNotice: ((msg: string) => void) | null,
+  options: FallbackOptions): Promise<UrlResolveOutcome | null> {
+  const steps: OrderedStep[] = buildOrderedSteps(preferred, source);
+  if (steps.length === 0) {
+    appendPlayLog('[回退链] ordered: no step (脚本未声明任何已勾选平台)');
+    return null;
+  }
+  const strategy: number = MusicStoreService.getInstance().getFallbackStrategy();
+  appendPlayLog('[回退链] ordered strategy=' + (strategy === 1 ? 'quality-first' : 'play-first') +
+    ' steps=' + steps.length + ' preferred=' + preferred);
+  const prepared: Set<string> = new Set<string>();
+  let attempted: number = 0;
+  for (let i: number = 0; i < steps.length; i++) {
+    const st: OrderedStep = steps[i];
+    if (isPairBlocked(st.scriptId, st.platform) && !st.search) {
+      continue;
+    }
+    if (!prepared.has(st.scriptId)) {
+      if (st.scriptId !== activeSourceId() || !engineReady()) {
+        const cooled: boolean = (scriptCooldown.get(st.scriptId) ?? 0) > Date.now();
+        if (cooled) {
+          appendPlayLog('[换音源] ' + st.scriptName + ' cooldown, skip');
+          continue;
+        }
+        const loaded: boolean = await switchToScript(st.scriptId);
+        if (!loaded) {
+          scriptCooldown.set(st.scriptId, Date.now() + SCRIPT_FAIL_COOLDOWN_MS);
+          appendPlayLog('[换音源] ' + st.scriptName + ' switch failed');
+          continue;
+        }
+      }
+      prepared.add(st.scriptId);
+    }
+    if (options.excludeQuality.length > 0 && st.quality === options.excludeQuality) {
+      continue;
+    }
+    attempted++;
+    appendPlayLog('[回退链] step ' + (i + 1) + '/' + steps.length + ' ' + st.scriptName + '/' +
+      st.platform + (st.scriptKey !== st.platform ? '(键=' + st.scriptKey + ')' : '') + '/' +
+      st.quality + (st.search ? ' search' : ''));
+    const r: UrlResolveOutcome | null = st.search
+      ? await tryPlatformSearch(st.platform, name, singer, st.quality, onNotice, options)
+      : await tryQualities(st.platform, st.scriptKey, songId, name, singer, [st.quality], st.quality,
+        true, onNotice, options);
+    if (r !== null) {
+      markProbeOk(st.platform, r.quality);
+      if (st.scriptId !== activeSourceId()) {
+        r.switchedScriptName = st.scriptName;
+      }
+      appendPlayLog('[回退链] ordered hit ' + st.scriptName + '/' + st.platform + '/' + r.quality);
+      return r;
+    }
+  }
+  appendPlayLog('[回退链] ordered all failed tried=' + attempted + '/' + steps.length);
+  return null;
 }
 
 /**

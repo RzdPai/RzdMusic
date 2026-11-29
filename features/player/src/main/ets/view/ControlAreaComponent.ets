@@ -1587,7 +1587,7 @@ export struct ControlAreaComponent {
       .fontColor($r('app.color.font_tertiary'))
       .margin({ bottom: 8 })
 
-    ForEach(['播放优先（默认）', '音质优先'], (label: string, index: number) => {
+    ForEach(['播放优先', '音质优先'], (label: string, index: number) => {
       Row() {
         Text(label)
           .fontSize(16)
