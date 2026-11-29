@@ -49,7 +49,7 @@ import { CapsuleSegmentedSelector } from './CapsuleSegmentedSelector';
 import { SourceManagerList } from './SourceManagerList';
 import { PlatformManagerSheet } from './PlatformManagerSheet';
 import { readOfficialUpdateAlert, SourceUpdateInfo } from '../util/SourceUpdate';
-import { probeScriptUpdate, SourceUpdateProbeResult } from 'player';
+import { extractUpdateUrlsFromScript, probeScriptUpdate, probeUpdateUrls, SourceUpdateProbeResult } from 'player';
 import { LengthMetrics } from '@kit.ArkUI';
 
 import { Logger } from 'musicbasic';
@@ -1018,6 +1018,43 @@ export struct SettingsDetailPage {
         ? ('「' + api.name + '」暂时没有查到更新线索（订阅地址：' + subUrl + '）')
         : ('「' + api.name + '」这份订阅来自本地文件，没有在线地址可比对；有新版请重新选择文件导入'));
       return;
+    }
+    // ★★★ 2026-11-29（用户日志：`err=该音源未上报更新`，脚本却自己打印"无法连接到服务器"）：
+    //   该脚本实际跑在 **QuickJS** 引擎里（走 `LxHostBridge`），`LXSourceEngine.handleNativeFetch`
+    //   的"拦截 + 记 URL"根本不会执行 ⇒ 既没告警也没有可代打的地址。
+    //   ⇒ 引擎无关的兜底：**读脚本源码抠出更新接口地址**，由应用**并发**请求一遍。
+    const scriptText: string = await lxSourceManager.getScript(api.id);
+    const derived: string[] = extractUpdateUrlsFromScript(scriptText);
+    appendPlayLog('[RzdSourceUpdate] ' + api.name + ' 源码候选更新接口 n=' + derived.length +
+      (derived.length > 0 ? ' ' + derived.slice(0, 3).join(' , ') : ''));
+    if (derived.length > 0) {
+      const scriptProbe: SourceUpdateProbeResult = await probeUpdateUrls(derived, api.version);
+      appendPlayLog('[RzdSourceUpdate] ' + api.name + ' 源码代打 ok=' + scriptProbe.ok +
+        ' hasUpdate=' + scriptProbe.hasUpdate + ' err=' + scriptProbe.error);
+      if (scriptProbe.hasUpdate) {
+        this.getUIContext().getPromptAction().showDialog({
+          systemMaterial: immersiveMedium(),
+          title: '发现新版本',
+          message: (scriptProbe.message.length > 0 ? scriptProbe.message : '有新版本可用') +
+            (scriptProbe.updateUrl.length > 0 ? ('\n\n下载 / 发布页：\n' + scriptProbe.updateUrl) : ''),
+          buttons: scriptProbe.updateUrl.length > 0
+            ? [{ text: '取消', color: '#666666' },
+               { text: '前往更新', color: this.themeState.color }]
+            : [{ text: '知道了', color: this.themeState.color }]
+        }).then((result) => {
+          if (scriptProbe.updateUrl.length > 0 && result.index === 1) {
+            void this.applyUpdateTarget(api, scriptProbe.message, scriptProbe.updateUrl);
+          }
+        });
+        return;
+      }
+      if (scriptProbe.ok) {
+        // 服务端有明确回复（如"你已是最新版本"）⇒ 如实转述
+        this.toast(scriptProbe.message.length > 0
+          ? ('「' + api.name + '」' + scriptProbe.message)
+          : ('「' + api.name + '」的更新接口未返回更新地址'));
+        return;
+      }
     }
     // 脚本侧没结论、也没有导入链接、也不是订阅：只有这时才说"没线索"。
     this.toast('「' + api.name + '」没有提供更新检查（脚本没上报版本信息、也没请求自己的更新接口）；' +

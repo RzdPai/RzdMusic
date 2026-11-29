@@ -147,6 +147,88 @@ function findMessageField(node: Object, depth: number): string {
 }
 
 /**
+ * 从**脚本源码**里抠出可能的更新检查地址（引擎无关）。
+ *
+ * ★★★ 2026-11-29（用户日志：`err=该音源未上报更新`，但脚本自己打印了"无法连接到服务器"）：
+ *   真机日志显示该脚本跑在 **QuickJS 引擎**里（走 `LxHostBridge` 而不是 WebView 桥），
+ *   于是 `LXSourceEngine.handleNativeFetch()` 的"拦截 + 记 URL"根本不会执行
+ *   ⇒ 「检查更新」既拿不到告警、也拿不到可代打的 URL，只能去重载脚本、把它的报错当成结论。
+ *   ⇒ 换个引擎无关的办法：直接读脚本源码，把像版本/更新接口的 URL 抠出来，
+ *     由应用**自己并发请求**（`probeUpdateUrls`）。
+ * @param script 脚本源码
+ * @returns 候选 URL（去重、按源码出现顺序、最多 6 条）
+ */
+export function extractUpdateUrlsFromScript(script: string): string[] {
+  const out: string[] = [];
+  if (script.length === 0) {
+    return out;
+  }
+  const re: RegExp = /https?:\/\/[^\s'"`]+/g;
+  const hits: RegExpMatchArray | null = script.match(re);
+  if (hits === null) {
+    return out;
+  }
+  const key: RegExp = /version|update|upgrade|vers\.php|latest|checkupdate|check-update/i;
+  for (let i: number = 0; i < hits.length; i++) {
+    const raw: string = hits[i].replace(/[),;\]]+$/, '');
+    if (!key.test(raw)) {
+      continue;
+    }
+    if (out.indexOf(raw) < 0) {
+      out.push(raw);
+    }
+    if (out.length >= 6) {
+      break;
+    }
+  }
+  return out;
+}
+
+/**
+ * **并发**探测一组更新地址，返回最有信息量的那个结果。
+ *
+ * 判定优先级：`ok && hasUpdate`（有新版本）> `ok`（服务端给了明确回复，如"已是最新"）
+ * > 第一个失败结果。全部失败时返回最后一个（带原因），三种情况调用方都要如实展示。
+ * @param urls 候选地址
+ * @param currentVersion 当前脚本版本（只用于日志）
+ * @param timeoutMs 单次超时
+ */
+export async function probeUpdateUrls(urls: string[], currentVersion: string,
+  timeoutMs: number = 8000): Promise<SourceUpdateProbeResult> {
+  const list: string[] = [];
+  for (let i: number = 0; i < urls.length; i++) {
+    if (isHttpUrl(urls[i]) && list.indexOf(urls[i]) < 0) {
+      list.push(urls[i]);
+    }
+  }
+  if (list.length === 0) {
+    const empty: SourceUpdateProbeResult = new SourceUpdateProbeResult();
+    empty.error = '没有可用的更新检查地址';
+    return empty;
+  }
+  const tasks: Promise<SourceUpdateProbeResult>[] = [];
+  for (let i: number = 0; i < list.length; i++) {
+    tasks.push(probeScriptUpdate(list[i], currentVersion, timeoutMs));
+  }
+  const results: SourceUpdateProbeResult[] = await Promise.all(tasks);
+  let fallback: SourceUpdateProbeResult = results[0];
+  for (let i: number = 0; i < results.length; i++) {
+    const r: SourceUpdateProbeResult = results[i];
+    Logger.info('[RzdSourceUpdateProbe] parallel ' + list[i].substring(0, 60) +
+      ' ok=' + r.ok + ' hasUpdate=' + r.hasUpdate + (r.ok ? '' : (' err=' + r.error)));
+    if (r.ok && r.hasUpdate) {
+      return r;
+    }
+    if (r.ok) {
+      fallback = r;
+    } else if (!fallback.ok) {
+      fallback = r;
+    }
+  }
+  return fallback;
+}
+
+/**
  * 原样重放脚本被拦截的那条版本检查请求，解析出「有没有新版本」。
  *
  * ⚠️ 只在用户主动点「检查更新」时调用，不做后台轮询。

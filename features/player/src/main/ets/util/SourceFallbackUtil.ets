@@ -1338,7 +1338,7 @@ export async function resolveMusicUrlWithFallback(source: string, songId: string
   //   命中不了再落到旧的候选链兜底（插件回退 / 未声明平台硬试等能力都还在旧链里）。
   if (opts.orderedStrategy) {
     const ordered: UrlResolveOutcome | null = await resolveOrderedFallback(source, songId, name, singer,
-      preferred, onNotice, opts);
+      preferred, activeAtStart, onNotice, opts);
     if (ordered !== null) {
       return ordered;
     }
@@ -1649,8 +1649,69 @@ function orderedScripts(): LXUserApiInfo[] {
  * 按 {@link buildOrderedSteps} 的步骤顺序逐个尝试（播放路径专用）。
  * @returns 命中结果；全失败返回 null
  */
+/** 组内并发度（同一脚本内同时发出的请求数）。 */
+const RESOLVE_CONCURRENCY: number = 3;
+
+/**
+ * 组内**并发**跑一组"同一个脚本"的步骤，谁先命中就返回谁。
+ *
+ * 为什么按脚本分组并发：LX 引擎同一时刻只加载一个脚本，跨脚本并发要先切换（全局状态），
+ * 所以并发窗口只能开在**同一脚本内部**（多个平台 / 多个音质）。
+ * @param steps 同脚本的步骤
+ * @returns 第一个命中的结果；全失败返回 null
+ */
+async function runOrderedGroup(steps: OrderedStep[], songId: string, name: string, singer: string,
+  onNotice: ((msg: string) => void) | null, options: FallbackOptions): Promise<UrlResolveOutcome | null> {
+  let cursor: number = 0;
+  let finished: boolean = false;
+  let winner: UrlResolveOutcome | null = null;
+  const worker = async (): Promise<void> => {
+    while (!finished) {
+      const i: number = cursor;
+      cursor++;
+      if (i >= steps.length) {
+        return;
+      }
+      const st: OrderedStep = steps[i];
+      appendPlayLog('[回退链] step ' + (i + 1) + '/' + steps.length + ' ' + st.scriptName + '/' +
+        st.platform + (st.scriptKey !== st.platform ? '(键=' + st.scriptKey + ')' : '') + '/' +
+        st.quality + (st.search ? ' search' : ''));
+      let r: UrlResolveOutcome | null = null;
+      try {
+        r = st.search
+          ? await tryPlatformSearch(st.platform, name, singer, st.quality, onNotice, options)
+          : await tryQualities(st.platform, st.scriptKey, songId, name, singer, [st.quality],
+            st.quality, true, onNotice, options);
+      } catch (e) {
+        appendPlayLog('[回退链] step error ' + (e as Error).message.substring(0, 80));
+        r = null;
+      }
+      if (r !== null && !finished) {
+        finished = true;
+        winner = r;
+        return;
+      }
+      if (r !== null) {
+        return;   // 已经有别的并发先命中了
+      }
+    }
+  };
+  const workers: Promise<void>[] = [];
+  const n: number = Math.min(RESOLVE_CONCURRENCY, steps.length);
+  for (let i: number = 0; i < n; i++) {
+    workers.push(worker());
+  }
+  await Promise.all(workers);
+  return winner;
+}
+
+/**
+ * 按 {@link buildOrderedSteps} 的顺序尝试（播放路径专用；组内并发，组间串行）。
+ * @param intendedScriptId 本次"预期"的脚本 id（用来决定要不要报"已切换音源"）
+ * @returns 命中结果；全失败返回 null
+ */
 async function resolveOrderedFallback(source: string, songId: string, name: string, singer: string,
-  preferred: string, onNotice: ((msg: string) => void) | null,
+  preferred: string, intendedScriptId: string, onNotice: ((msg: string) => void) | null,
   options: FallbackOptions): Promise<UrlResolveOutcome | null> {
   const steps: OrderedStep[] = buildOrderedSteps(preferred, source);
   if (steps.length === 0) {
@@ -1659,48 +1720,61 @@ async function resolveOrderedFallback(source: string, songId: string, name: stri
   }
   const strategy: number = MusicStoreService.getInstance().getFallbackStrategy();
   appendPlayLog('[回退链] ordered strategy=' + (strategy === 1 ? 'quality-first' : 'play-first') +
-    ' steps=' + steps.length + ' preferred=' + preferred);
-  const prepared: Set<string> = new Set<string>();
-  let attempted: number = 0;
+    ' steps=' + steps.length + ' preferred=' + preferred + ' concurrency=' + RESOLVE_CONCURRENCY);
+  // 按脚本分组（保持首次出现顺序）：跨脚本要切换引擎，只能串行
+  const groups: OrderedStep[][] = [];
+  const groupIndex: Map<string, number> = new Map<string, number>();
   for (let i: number = 0; i < steps.length; i++) {
-    const st: OrderedStep = steps[i];
-    if (isPairBlocked(st.scriptId, st.platform) && !st.search) {
+    const sid: string = steps[i].scriptId;
+    const gi: number = groupIndex.get(sid) ?? -1;
+    if (gi >= 0) {
+      groups[gi].push(steps[i]);
+    } else {
+      groupIndex.set(sid, groups.length);
+      groups.push([steps[i]]);
+    }
+  }
+  let attempted: number = 0;
+  for (let g: number = 0; g < groups.length; g++) {
+    const group: OrderedStep[] = groups[g];
+    const head: OrderedStep = group[0];
+    if (head.scriptId !== activeSourceId() || !engineReady()) {
+      const cooled: boolean = (scriptCooldown.get(head.scriptId) ?? 0) > Date.now();
+      if (cooled) {
+        appendPlayLog('[换音源] ' + head.scriptName + ' cooldown, skip group');
+        continue;
+      }
+      const loaded: boolean = await switchToScript(head.scriptId);
+      if (!loaded) {
+        scriptCooldown.set(head.scriptId, Date.now() + SCRIPT_FAIL_COOLDOWN_MS);
+        appendPlayLog('[换音源] ' + head.scriptName + ' switch failed, skip group');
+        continue;
+      }
+    }
+    const usable: OrderedStep[] = [];
+    for (let i: number = 0; i < group.length; i++) {
+      const st: OrderedStep = group[i];
+      if (options.excludeQuality.length > 0 && st.quality === options.excludeQuality) {
+        continue;
+      }
+      if (isPairBlocked(st.scriptId, st.platform) && !st.search) {
+        continue;
+      }
+      usable.push(st);
+    }
+    if (usable.length === 0) {
       continue;
     }
-    if (!prepared.has(st.scriptId)) {
-      if (st.scriptId !== activeSourceId() || !engineReady()) {
-        const cooled: boolean = (scriptCooldown.get(st.scriptId) ?? 0) > Date.now();
-        if (cooled) {
-          appendPlayLog('[换音源] ' + st.scriptName + ' cooldown, skip');
-          continue;
-        }
-        const loaded: boolean = await switchToScript(st.scriptId);
-        if (!loaded) {
-          scriptCooldown.set(st.scriptId, Date.now() + SCRIPT_FAIL_COOLDOWN_MS);
-          appendPlayLog('[换音源] ' + st.scriptName + ' switch failed');
-          continue;
-        }
+    const hit: UrlResolveOutcome | null = await runOrderedGroup(usable, songId, name, singer,
+      onNotice, options);
+    attempted += usable.length;
+    if (hit !== null) {
+      markProbeOk(hit.source, hit.quality);
+      if (head.scriptId !== intendedScriptId) {
+        hit.switchedScriptName = head.scriptName;
       }
-      prepared.add(st.scriptId);
-    }
-    if (options.excludeQuality.length > 0 && st.quality === options.excludeQuality) {
-      continue;
-    }
-    attempted++;
-    appendPlayLog('[回退链] step ' + (i + 1) + '/' + steps.length + ' ' + st.scriptName + '/' +
-      st.platform + (st.scriptKey !== st.platform ? '(键=' + st.scriptKey + ')' : '') + '/' +
-      st.quality + (st.search ? ' search' : ''));
-    const r: UrlResolveOutcome | null = st.search
-      ? await tryPlatformSearch(st.platform, name, singer, st.quality, onNotice, options)
-      : await tryQualities(st.platform, st.scriptKey, songId, name, singer, [st.quality], st.quality,
-        true, onNotice, options);
-    if (r !== null) {
-      markProbeOk(st.platform, r.quality);
-      if (st.scriptId !== activeSourceId()) {
-        r.switchedScriptName = st.scriptName;
-      }
-      appendPlayLog('[回退链] ordered hit ' + st.scriptName + '/' + st.platform + '/' + r.quality);
-      return r;
+      appendPlayLog('[回退链] ordered hit ' + head.scriptName + '/' + hit.source + '/' + hit.quality);
+      return hit;
     }
   }
   appendPlayLog('[回退链] ordered all failed tried=' + attempted + '/' + steps.length);
