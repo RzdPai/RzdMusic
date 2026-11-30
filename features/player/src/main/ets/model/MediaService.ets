@@ -45,7 +45,7 @@ import { lxGetLyricFull, lxGetPicFallback, lxGetTTMLLyric,
   LyricFullResult } from '../source/LXMusicSDK';
 import { engineNotReadyToast } from '../util/SourceUpdateHint';
 import { mediaRefererFor, mediaUserAgentFor } from '../source/MusicFreeAdapter';
-import { hostsForScript, isHostResolveError, nextHostUrl } from '../util/PlaybackHostFallback';
+import { hostOf, hostsForScript, isHostResolveError, nextHostUrl, resolveHttpRedirect } from '../util/PlaybackHostFallback';
 import { FallbackOptions, QUALITY_TIER_COOLDOWN_MS, QUALITY_TIER_FAIL_THRESHOLD, UrlResolveOutcome, qualityTierKey, resolveMusicUrlWithFallback, sourceDisplayName } from '../util/SourceFallbackUtil';
 import { SwitchBannerState } from '../model/SwitchBannerState';
 import { amllGetCachedLyric, amllParseLyricCached } from '../amll/parse/AmllAutoDetect';
@@ -2181,8 +2181,17 @@ export class MediaService {
       this.kernelReferer = '';
       this.kernelUserAgent = '';
     }
-    songItem.url = directUrl.length > 0 ? directUrl : outcome.url;
-    this.appendPlayLog('[播放] unwrapped=' + (directUrl.length > 0 ? 'y' : 'n') + ' kernelUrl=' + kernelUrl.substring(0, Math.min(80, kernelUrl.length)));
+    // ★★★ 2026-11-30（真机：AVPlayer 5411001 Cannot Find Host，而我们自己的 http 请求 200）：
+    //   音源站给的常是 `…/kwplay.php?…` 这种 **302 壳**，真正音频在 CDN 上。
+    //   AVPlayer 解析不了音源站域名 ⇒ 先用我们自己的 http 栈把 302 跟完，把**最终直链**交给播放器。
+    const rawUrl: string = directUrl.length > 0 ? directUrl : outcome.url;
+    const followed: string = await resolveHttpRedirect(rawUrl);
+    if (followed.length > 0) {
+      appendPlayLog('[播放] redirect-follow ' + hostOf(rawUrl) + ' -> ' + hostOf(followed));
+    }
+    songItem.url = followed.length > 0 ? followed : rawUrl;
+    this.appendPlayLog('[播放] unwrapped=' + (directUrl.length > 0 ? 'y' : 'n') + ' final=' +
+      hostOf(songItem.url) + ' kernelUrl=' + kernelUrl.substring(0, Math.min(80, kernelUrl.length)));
     // 记录实际使用的音质（可能因自动降级低于偏好设置）
     this.getAppState().currentQuality = outcome.quality;
     appendPlayLog('[播放] resolve ok quality=' + outcome.quality +

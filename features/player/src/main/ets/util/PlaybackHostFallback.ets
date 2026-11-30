@@ -18,6 +18,7 @@
  * 用法：`MediaService.errorCall` 里遇到 5411001 / "Cannot Find Host" 时调 {@link nextHostUrl}。
  */
 
+import { http } from '@kit.NetworkKit';
 import { lxSourceManager } from '../source/LXSourceManager';
 import { appendPlayLog } from 'musicbasic';
 
@@ -125,4 +126,89 @@ export function isHostResolveError(code: number, message: string): boolean {
   const m: string = message.toLowerCase();
   return m.indexOf('cannot find host') >= 0 || m.indexOf('could not resolve') >= 0 ||
     m.indexOf('host not found') >= 0;
+}
+
+
+/** 取响应头里的 `location`（大小写不敏感）。 */
+function readLocation(header: Object): string {
+  if (header === undefined || header === null) {
+    return '';
+  }
+  const rec: Record<string, Object> = header as Record<string, Object>;
+  const keys: string[] = Object.keys(rec);
+  for (let i: number = 0; i < keys.length; i++) {
+    if (keys[i].toLowerCase() === 'location') {
+      const v: Object = rec[keys[i]];
+      return typeof v === 'string' ? v as string : '';
+    }
+  }
+  return '';
+}
+
+/** 相对跳转补全成绝对地址。 */
+function resolveRelative(base: string, location: string): string {
+  const m: RegExpMatchArray | null = base.match(/^(https?:\/\/[^/]+)/);
+  const origin: string = m !== null ? m[1] : '';
+  if (location.indexOf('/') === 0) {
+    return origin + location;
+  }
+  return origin + '/' + location;
+}
+
+/** 只取 host（日志用）。 */
+export function hostOf(url: string): string {
+  const m: RegExpMatchArray | null = url.match(/^https?:\/\/([^/]+)/);
+  return m !== null ? m[1] : url.substring(0, 40);
+}
+
+/**
+ * 用**我们自己的 http 栈**把那串 302 跟随掉，返回最终地址。
+ *
+ * ★★★ 2026-11-30（真机日志）：播放地址是 `http://yy1.zddyr.top/lx/api/kwplay.php?...`，
+ *   AVPlayer 报 5411001「Cannot Find Host」；但同一个域名我们的 http 请求是 200，
+ *   而且 kwplay.php 只是 **302** 到 `https://bd-lw.kuwo.cn/.../xxx.mp3`（真正的音频）。
+ *   ⇒ 先用我们自己的 http 栈跟完跳转，把 **CDN 直链**交给 AVPlayer（它不用再碰音源站域名）。
+ * @param url 原始地址
+ * @param maxHops 最多跟几跳
+ * @param timeoutMs 单次超时
+ * @returns 最终地址；没有跳转或解析失败返回空串（调用方保留原地址）
+ */
+export async function resolveHttpRedirect(url: string, maxHops: number = 3,
+  timeoutMs: number = 6000): Promise<string> {
+  if (url.indexOf('http') !== 0) {
+    return '';
+  }
+  let current: string = url;
+  let hopped: boolean = false;
+  for (let hop = 0; hop < maxHops; hop++) {
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const resp: http.HttpResponse = await req.request(current, {
+        method: http.RequestMethod.HEAD,
+        connectTimeout: timeoutMs,
+        readTimeout: timeoutMs,
+        header: { 'User-Agent': 'lx-music' }
+      });
+      const code: number = resp.responseCode;
+      const location: string = readLocation(resp.header);
+      if ((code === 301 || code === 302 || code === 303 || code === 307 || code === 308) &&
+        location.length > 0) {
+        current = location.indexOf('http') === 0 ? location : resolveRelative(current, location);
+        hopped = true;
+        appendPlayLog('[播放] redirect ' + code + ' -> ' + hostOf(current));
+        continue;
+      }
+      break;
+    } catch (e) {
+      appendPlayLog('[播放] redirect probe fail: ' + (e as Error).message.substring(0, 80));
+      break;
+    } finally {
+      try {
+        req.destroy();
+      } catch (_e) {
+        // 已结束
+      }
+    }
+  }
+  return hopped ? current : '';
 }
