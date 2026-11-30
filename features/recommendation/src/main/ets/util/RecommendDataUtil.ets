@@ -583,6 +583,28 @@ export class RecommendDataUtil {
    *
    * @param rows 待补的歌曲行（原地修改）。
    */
+  /**
+   * 补**单行**的封面（2026-11-30：首页要"哪个先回来先替换哪个"）。
+   * @param row 行（就地写 `coverUrl`，该字段是 `@Trace`，写完那一行自己重绘）
+   * @returns 补到的封面地址；补不到返回空串
+   */
+  public static async fillOneCover(row: RecommendPrivateSongUi): Promise<string> {
+    if (row.coverUrl.length > 0 || row.songId.length === 0 || row.source.length === 0) {
+      return row.coverUrl;
+    }
+    try {
+      const pic: string = await lxGetPicFallback(row.source, row.songId, '',
+        typeof row.title === 'string' ? row.title : '', typeof row.singer === 'string' ? row.singer : '');
+      if (pic.length > 0) {
+        row.coverUrl = pic;
+        return pic;
+      }
+    } catch (_err) {
+      // 补不到就留空，行上显示占位图
+    }
+    return '';
+  }
+
   private static async fillSongCovers(rows: RecommendPrivateSongUi[]): Promise<void> {
     const pending: RecommendPrivateSongUi[] = [];
     for (let i: number = 0; i < rows.length; i++) {

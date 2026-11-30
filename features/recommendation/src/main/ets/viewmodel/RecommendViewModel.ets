@@ -803,24 +803,48 @@ export class RecommendViewModel {
       if (missing === 0) {
         break;
       }
-      const filled: RecommendPrivateSongUi[] = await RecommendDataUtil.fillCovers(rows);
+      // ★★★ 2026-11-30（用户："主页还是全部加载完一起替换的，不是哪个加载出来先替换哪个"）：
+      //   以前一轮是 `fillCovers(整批)` 之后**整块**替换列表 + 重算大卡 ⇒ 观感是"全部一起换"。
+      //   现在改成**逐行回填**：3 路并发补封面，**每补到一行就立刻**把该行写进列表并重算大卡
+      //   （`RecommendPrivateSongUi.coverUrl` 是 `@Trace`，行自己就会重绘；
+      //    大卡的 `ForEach` key 里带 `dailyCovers`，所以单张卡的四宫格也会单独刷新）。
+      const pending: RecommendPrivateSongUi[] = [];
+      for (let i: number = 0; i < rows.length; i++) {
+        if (rows[i].coverUrl.length === 0 && rows[i].songId.length > 0) {
+          pending.push(rows[i]);
+        }
+      }
+      let cursor: number = 0;
+      const worker = async (): Promise<void> => {
+        while (cursor < pending.length) {
+          if (gen !== this.loadGen) {
+            return;
+          }
+          const row: RecommendPrivateSongUi = pending[cursor];
+          cursor = cursor + 1;
+          const pic: string = await RecommendDataUtil.fillOneCover(row);
+          if (gen !== this.loadGen) {
+            return;
+          }
+          if (pic.length > 0) {
+            // 逐行刷新：列表用同一个数组（行对象是 @ObservedV2，已就地更新），
+            // 这里只需要重算大卡 + 冲刷一次数据源，让四宫格跟着这一张变。
+            this.refreshFeatureHeroCards();
+            this.privateSongDataSource = new RecommendSongUiDataSource(this.privateSongDisplayList);
+          }
+        }
+      };
+      const slots: number = Math.min(3, pending.length);
+      const tasks: Promise<void>[] = [];
+      for (let t: number = 0; t < slots; t++) {
+        tasks.push(worker());
+      }
+      await Promise.all(tasks);
       if (gen !== this.loadGen) {
         return;
       }
-      if (filled.length > 0) {
-        this.privateSongDisplayList = filled;
-        this.privateSongDataSource = new RecommendSongUiDataSource(filled);
-        // 封面补完之后重算功能卡：「每日30首」的 2×2 背景用的是前 4 首的封面。
-        this.refreshFeatureHeroCards();
-        // ★ 「现在就听」的背景取色必须在这里**再算一次**。
-        //
-        //   装配早期那次 `refreshNowPlayingTintAsync()` 是在封面补完**之前**跑的，
-        //   那时 `nowPlayingCoverUrl` 还是空串（`refreshFeatureHeroCards` 拿到的
-        //   列表封面全空），函数直接 return 了 —— 于是 `nowPlayingTint` 永远为空，
-        //   卡片一直用兜底色 `#2E4A78`，用户看到的就是「背景像固定的、不跟随封面」。
-        //   封面到这里才是真 URL，重新取色一次才算真正"跟随封面"。
-        await this.refreshNowPlayingTintAsync();
-      }
+      // 「现在就听」的背景取色在**这一轮补完之后**再算（它读的是前几首的封面）
+      await this.refreshNowPlayingTintAsync();
     }
     // ★ 全部补完（或补到没有缺失）才让"真卡"出现；异常也要定稿，否则占位永远退不掉。
     this.dailySongsReady = true;
