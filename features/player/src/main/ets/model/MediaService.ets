@@ -45,6 +45,7 @@ import { lxGetLyricFull, lxGetPicFallback, lxGetTTMLLyric,
   LyricFullResult } from '../source/LXMusicSDK';
 import { engineNotReadyToast } from '../util/SourceUpdateHint';
 import { mediaRefererFor, mediaUserAgentFor } from '../source/MusicFreeAdapter';
+import { hostsForScript, isHostResolveError, nextHostUrl } from '../util/PlaybackHostFallback';
 import { FallbackOptions, QUALITY_TIER_COOLDOWN_MS, QUALITY_TIER_FAIL_THRESHOLD, UrlResolveOutcome, qualityTierKey, resolveMusicUrlWithFallback, sourceDisplayName } from '../util/SourceFallbackUtil';
 import { SwitchBannerState } from '../model/SwitchBannerState';
 import { amllGetCachedLyric, amllParseLyricCached } from '../amll/parse/AmllAutoDetect';
@@ -220,6 +221,13 @@ export class MediaService {
    *   「flac 播不了但 320k 能播」的歌直接被跳掉。现在按次数计，用尽才跳下一首。
    */
   private fallbackAttempts: number = 0;
+  /**
+   * 域名兜底：这首歌已经试过哪些 host（`songKey → hosts[]`）。
+   * ★ 2026-11-30：AVPlayer 解析不了主域名时换等价域名重试，见 `PlaybackHostFallback`。
+   */
+  private hostTried: Map<string, string[]> = new Map<string, string[]>();
+  /** 这次 AVPlayer 失败是不是"域名解析不了"（恢复时优先换域名而不是降音质）。 */
+  private hostSwapPending: boolean = false;
   /** 一次播放里最多允许几次"降音质/换源"重试（够走完 flac→320k→128k）。 */
   private static readonly MAX_FALLBACK_ATTEMPTS: number = 3;
   /** Playback URL that failed last; the fallback must never hand it back. */
@@ -284,6 +292,10 @@ export class MediaService {
       return;
     }
     Logger.error(TAG, `Invoke avPlayer failed, code is ${err.code}, message is ${err.message}`);
+    // ★★★ 2026-11-30（用户真机日志：AVPlayer 5411001 "IO Cannot Find Host"，同域名 http 请求却通）：
+    //   标记"这次是域名解析失败"，交给下面的恢复计时器**优先**换等价域名重试
+    //   （脚本里写着 primary/middle/backup；签名 `s=` 与域名无关，本机实测可换域访问）。
+    this.hostSwapPending = isHostResolveError(err.code, err.message);
     this.lockScreenDiagnostic(`avplayer(err=${err.code}) msg=${err.message}`);
     appendPlayLog('[播放] AVPlayer 报错 code=' + err.code + ' msg=' + err.message);
     this.scrubberSeekInFlight = false;
@@ -340,7 +352,23 @@ export class MediaService {
         appendPlayLog('[播放] recover timer, cancelled');
         return;
       }
-      appendPlayLog('[播放] recover timer, fallback attempt=' + this.fallbackAttempts);
+      appendPlayLog('[播放] recover timer, fallback attempt=' + this.fallbackAttempts +
+        ' hostSwap=' + (this.hostSwapPending ? 1 : 0));
+      if (this.hostSwapPending) {
+        this.hostSwapPending = false;
+        this.tryHostSwapAndReload().then((ok: boolean): void => {
+          if (ok) {
+            return;
+          }
+          // 换域名也救不回来 ⇒ 回到正常的降质/换源流程
+          this.errorRecoveryPending = false;
+          void this.retryCurrentSongWithFallback().catch((err: Object): void => {
+            appendPlayLog('[播放] recover chain error: ' + JSON.stringify(err).substring(0, 120));
+            this.playNextAuto(true);
+          });
+        });
+        return;
+      }
       if (this.fallbackAttempts >= MediaService.MAX_FALLBACK_ATTEMPTS) {
         // ★ 2026-11-29（用户："当前音源的音质不能播放，但下一个音质是能播放的，
         //   现在我们换源之后不会再回来了"）：**不再"只重试一次"**。
@@ -364,6 +392,65 @@ export class MediaService {
       });
     }, 500);
   };
+
+  /**
+   * 域名兜底：把当前播放地址的 host 换成**还没试过的等价域名**，然后重新加载。
+   *
+   * ★ 2026-11-30：AVPlayer 报 5411001「IO Cannot Find Host」时用（同一个域名的 http 请求是通的，
+   *   说明是媒体网络栈的解析问题）。候选域名取自**脚本源码**（primary/middle/backup），
+   *   播放链接的签名与域名无关 ⇒ 换域后通常立刻能播。
+   * @returns 是否已经换域并开始重新加载
+   */
+  private async tryHostSwapAndReload(): Promise<boolean> {
+    const song: SongItem | undefined = this.getSongItemAtQueueIndex(this.musicIndex);
+    const failedUrl: string = song !== undefined && song.url.length > 0 ? song.url
+      : (this.avPlayer?.url ?? '');
+    if (failedUrl.length === 0 || failedUrl.indexOf('http') !== 0) {
+      return false;
+    }
+    const scriptId: string = AppStorage.get<string>(AppStorageKeys.LX_ACTIVE_SOURCE) ?? '';
+    const hosts: string[] = await hostsForScript(scriptId);
+    if (hosts.length === 0) {
+      appendPlayLog('[播放] host-fallback no candidate hosts');
+      return false;
+    }
+    const key: string = song !== undefined ? (song.source + '|' + song.songId) : failedUrl;
+    const tried: string[] = this.hostTried.get(key) ?? [];
+    const cur: RegExpMatchArray | null = failedUrl.match(/^(https?):\/\/([^/]+)/);
+    if (cur !== null) {
+      const scheme: string = cur[1].toLowerCase();
+      const host: string = cur[2].toLowerCase();
+      if (scheme === 'http' && tried.indexOf('https:' + host) < 0) {
+        // 没试过"同域 https"：先把它记成待试，nextHostUrl 会优先返回它
+        tried.push(host);
+      } else if (tried.indexOf(host) < 0) {
+        tried.push(host);
+      }
+    }
+    const next: string = nextHostUrl(failedUrl, hosts, tried);
+    this.hostTried.set(key, tried);
+    if (next.length === 0) {
+      appendPlayLog('[播放] host-fallback exhausted tried=' + tried.join(','));
+      return false;
+    }
+    appendPlayLog('[播放] host-fallback ' + failedUrl.substring(0, 48) + ' -> ' + next.substring(0, 48));
+    if (song !== undefined) {
+      song.url = next;
+    }
+    // 换域不算"这条地址/这档音质坏了"：清掉排除标记，恢复流程按正常重试走
+    this.failedUrl = '';
+    this.failedQuality = '';
+    this.errorRecoveryPending = false;
+    this.pauseReason = 'retry';
+    this.resumeWhenReady = true;
+    const wanted: boolean = this.lastLoadWantedPlay || this.resumeWhenReady;
+    this.pauseReason = 'none';
+    this.resumeWhenReady = false;
+    void this.loadAsset(this.musicIndex, !wanted);
+    this.overridePlayIntent(wanted);
+    this.appendPlayLog('[播放] host-fallback reload autoplay=' + wanted);
+    return true;
+  }
 
   /**
    * AVPlayer 播放失败时调用：调 resolveOnlineUrl 让它自动跨源重试同一首歌的播放
