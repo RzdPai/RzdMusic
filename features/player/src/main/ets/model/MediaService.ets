@@ -228,6 +228,16 @@ export class MediaService {
   private hostTried: Map<string, string[]> = new Map<string, string[]>();
   /** 这次 AVPlayer 失败是不是"域名解析不了"（恢复时优先换域名而不是降音质）。 */
   private hostSwapPending: boolean = false;
+  /**
+   * 这次失败说明 **AVPlayer 不适合这条流**（解析不了域名 / 容器不支持）。
+   *
+   * ★★★ 2026-12-01（用户："我不记得我们把播放器换成 mpv 了吗"）：
+   *   内核（mpv/ffmpeg）本来就是首选，但 `resolveOnlineUrl()` 只在
+   *   「汽水 / audio_mp4 / 需要 Referer / 开了音效」时才把地址交给内核，**普通歌走的是 AVPlayer**。
+   *   而音源站这类动态域名的 302 壳恰恰是 AVPlayer 的死穴 ⇒ 这里记一笔，
+   *   恢复时**优先改用 mpv 内核**重试（内核用 ffmpeg 的解析/解封装，能跟 302、能解各种容器）。
+   */
+  private kernelFallbackPending: boolean = false;
   /** 一次播放里最多允许几次"降音质/换源"重试（够走完 flac→320k→128k）。 */
   private static readonly MAX_FALLBACK_ATTEMPTS: number = 3;
   /** Playback URL that failed last; the fallback must never hand it back. */
@@ -296,6 +306,11 @@ export class MediaService {
     //   标记"这次是域名解析失败"，交给下面的恢复计时器**优先**换等价域名重试
     //   （脚本里写着 primary/middle/backup；签名 `s=` 与域名无关，本机实测可换域访问）。
     this.hostSwapPending = isHostResolveError(err.code, err.message);
+    // 5400106 = 容器/格式不支持；与"解析不了域名"一起，都说明这条流该交给 mpv 内核
+    const containerUnsupported: boolean = err.code === 5400106 ||
+      err.message.toLowerCase().indexOf('unsupported format') >= 0 ||
+      err.message.toLowerCase().indexOf('container') >= 0;
+    this.kernelFallbackPending = this.hostSwapPending || containerUnsupported;
     this.lockScreenDiagnostic(`avplayer(err=${err.code}) msg=${err.message}`);
     appendPlayLog('[播放] AVPlayer 报错 code=' + err.code + ' msg=' + err.message);
     this.scrubberSeekInFlight = false;
@@ -354,6 +369,14 @@ export class MediaService {
       }
       appendPlayLog('[播放] recover timer, fallback attempt=' + this.fallbackAttempts +
         ' hostSwap=' + (this.hostSwapPending ? 1 : 0));
+      // ★ 2026-12-01：**先试 mpv 内核**（首选播放器，能跟 302、解封装也更全）
+      if (this.kernelFallbackPending) {
+        this.kernelFallbackPending = false;
+        if (this.tryKernelPlaybackForCurrent()) {
+          this.hostSwapPending = false;
+          return;
+        }
+      }
       if (this.hostSwapPending) {
         this.hostSwapPending = false;
         this.tryHostSwapAndReload().then((ok: boolean): void => {
@@ -392,6 +415,47 @@ export class MediaService {
       });
     }, 500);
   };
+
+  /**
+   * 改用 **mpv 内核**重播当前这首（2026-12-01）。
+   *
+   * 触发场景（AVPlayer 的两类死穴）：
+   * · `5411001 IO Cannot Find Host` —— 音源站动态域名它解析不了（同一域名我们 http 能通）；
+   * · `5400106 Unsupported Format` —— 302 壳/容器它解不了（内核走 ffmpeg，能跟跳转、能解封装）。
+   * @returns 是否已经切到内核并开始重新加载
+   */
+  private tryKernelPlaybackForCurrent(): boolean {
+    if (!this.isKernelEnabled()) {
+      this.appendPlayLog('[播放] kernel fallback skip: kernel disabled');
+      return false;
+    }
+    const song: SongItem | undefined = this.getSongItemAtQueueIndex(this.musicIndex);
+    const url: string = song !== undefined && song.url.length > 0 ? song.url : (this.avPlayer?.url ?? '');
+    if (url.length === 0) {
+      return false;
+    }
+    const direct: string = this.unwrapRedirectUrl(url);
+    this.kernelUrl = direct.length > 0 ? direct : url;
+    this.kernelReferer = mediaRefererFor(url);
+    this.kernelUserAgent = mediaUserAgentFor(url);
+    this.appendPlayLog('[播放] kernel fallback ' + kernelName(preferredKernel()) +
+      ' url=' + hostOf(this.kernelUrl));
+    const wanted: boolean = this.lastLoadWantedPlay;
+    this.errorRecoveryPending = false;
+    this.pauseReason = 'none';
+    this.resumeWhenReady = false;
+    // 如果正在用 AVPlayer 播，先把它停掉，避免两路同时出声
+    if (this.avPlayer !== undefined && this.avPlayer.state !== 'idle') {
+      try {
+        this.avPlayer.reset();
+      } catch (_e) {
+        // 已经空闲时 reset 会报错，忽略
+      }
+    }
+    this.startKernelPlayback(this.kernelUrl);
+    this.overridePlayIntent(wanted);
+    return true;
+  }
 
   /**
    * 域名兜底：把当前播放地址的 host 换成**还没试过的等价域名**，然后重新加载。
