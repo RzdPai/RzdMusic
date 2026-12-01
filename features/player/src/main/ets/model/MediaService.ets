@@ -1467,7 +1467,7 @@ export class MediaService {
     }
   }
 
-  /** 启动内核看门狗：12 秒内没 prepared / error 就当作静默失败并降级。 */
+  /** 启动内核看门狗：8 秒内没 prepared / error 就当作静默失败并降级/原地重试。 */
   private armKernelWatchdog(engine: AudioKernel): void {
     this.clearKernelWatchdog();
     this.kernelWatchdog = setInterval((): void => {
@@ -1488,7 +1488,7 @@ export class MediaService {
       }
       this.appendPlayLog('[RzdKernel] retry failed -> fallback/next');
       this.loadCurrentIntoPlayer();
-    }, 12000);
+    }, 8000);
   }
 
   /** 停止 mpv 看门狗。 */

@@ -102,7 +102,15 @@ export class MpvAudioEngine implements AudioKernel {
     }
     // mpv 没有 prepared 回调，用轮询探测 duration
     this.stopReadyTimer();
+    // ★ 2026-12-01：同时每 2 秒打一次 `probeState()`（idle-active/path/demuxer/cache），
+    //   这样"卡在哪一步"在日志里一眼能看到，不用等 8 秒看门狗。
+    let probeTicks: number = 0;
     this.readyTimer = setInterval((): void => {
+      probeTicks++;
+      if (probeTicks % 8 === 0 && !this.prepared) {
+        appendPlayLog(this.tag + ' waiting ' + probeTicks * 250 + 'ms ' +
+          (this.probeState !== undefined ? this.probeState() : 'n/a'));
+      }
       if (this.released) {
         this.stopReadyTimer();
         return;
@@ -223,7 +231,11 @@ export class MpvAudioEngine implements AudioKernel {
         'Referer: ' + ref + (origin.length > 0 ? ', Origin: ' + origin : ''));
       appendPlayLog('[RzdMpv] net params ref=' + ref.substring(0, 60));
     } else {
-      this.write('http-header-fields', 'Referer: https://www.douyin.com/, Origin: https://www.douyin.com');
+      // ★ 2026-12-01（用户："直接全走 mpv" 之后的真机现象）：以前这里**默认**塞
+      //   `Referer/Origin: https://www.douyin.com/`。对于不是抖音系的音源站
+      //   （酷我/网易这类取址壳 → 302 到自家 CDN），带一个陌生的 Referer 反而可能被拒。
+      //   现在默认**不带**任何 Referer：只有调用方明确给了才写。
+      this.write('http-header-fields', '');
     }
     this.write('network-timeout', '15');
     this.write('stream-lavf-o', 'reconnect=1,reconnect_streamed=1,reconnect_delay_max=2');
