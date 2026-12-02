@@ -102,15 +102,9 @@ export class MpvAudioEngine implements AudioKernel {
     }
     // mpv 没有 prepared 回调，用轮询探测 duration
     this.stopReadyTimer();
-    // ★ 2026-12-01：同时每 2 秒打一次 `probeState()`（idle-active/path/demuxer/cache），
-    //   这样"卡在哪一步"在日志里一眼能看到，不用等 8 秒看门狗。
-    let probeTicks: number = 0;
+    // ★ 2026-12-02（用户："多余的日志删了"）：原来每 2 秒打一条 waiting 状态，太吵；
+    //   起播失败的定位交给 8 秒看门狗那条 `[RzdKernel] state …`（只在真失败时打一次）。
     this.readyTimer = setInterval((): void => {
-      probeTicks++;
-      if (probeTicks % 8 === 0 && !this.prepared) {
-        appendPlayLog(this.tag + ' waiting ' + probeTicks * 250 + 'ms ' +
-          (this.probeState !== undefined ? this.probeState() : 'n/a'));
-      }
       if (this.released) {
         this.stopReadyTimer();
         return;

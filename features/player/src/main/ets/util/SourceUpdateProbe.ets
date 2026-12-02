@@ -214,8 +214,6 @@ export async function probeUpdateUrls(urls: string[], currentVersion: string,
   let fallback: SourceUpdateProbeResult = results[0];
   for (let i: number = 0; i < results.length; i++) {
     const r: SourceUpdateProbeResult = results[i];
-    Logger.info('[RzdSourceUpdateProbe] parallel ' + list[i].substring(0, 60) +
-      ' ok=' + r.ok + ' hasUpdate=' + r.hasUpdate + (r.ok ? '' : (' err=' + r.error)));
     if (r.ok && r.hasUpdate) {
       return r;
     }

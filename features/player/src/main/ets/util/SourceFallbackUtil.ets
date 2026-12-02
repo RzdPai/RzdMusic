@@ -770,9 +770,6 @@ export function getQualityChain(preferred: string, source: string): string[] {
   //   ⇒ 降级链**不再过滤**：从首选档起，把标准阶梯一路带上；声明只用于日志参考。
   const declared: string[] | null = declaredQualitys(source);
   const standard: string[] = ladder;
-  if (declared !== null) {
-    appendPlayLog('[回退链] declared=' + declared.join(',') + ' ladder=' + standard.join(','));
-  }
   const out: string[] = [];
   if (EXTENDED_QUALITIES.indexOf(preferred) >= 0) {
     // Explicit selected tier wins even for downloads; source declaration must not hide this attempt.
@@ -782,8 +779,7 @@ export function getQualityChain(preferred: string, source: string): string[] {
   if (out.indexOf(preferred) < 0 && QUALITY_CHAIN.indexOf(preferred) >= 0) {
     out.unshift(preferred);
   }
-  Logger.info('[RzdQualityPolicy] chain source=' + source + ' preferred=' + preferred +
-    ' policy=network-or-explicit');
+
   for (let i: number = 0; i < standard.length; i++) {
     if (out.indexOf(standard[i]) < 0) {
       out.push(standard[i]);
@@ -1204,7 +1200,7 @@ async function tryPlatformSearch(platform: string, name: string, singer: string,
         outcome.img = hit.img;
       }
       writeSearchMemo(platform, name, singer, hit.songId);
-      appendPlayLog('[换平台] ok -> ' + platformName + ' (' + outcome.quality + ') memo saved');
+      appendPlayLog('[换平台] ok -> ' + platformName + ' (' + outcome.quality + ')');
       if (onNotice !== null) {
         onNotice('已切换到' + platformName + '播放');
       }
@@ -1765,9 +1761,6 @@ async function runOrderedGroup(steps: OrderedStep[], songId: string, name: strin
         return;
       }
       const st: OrderedStep = steps[i];
-      appendPlayLog('[回退链] step ' + (i + 1) + '/' + steps.length + ' ' + st.scriptName + '/' +
-        st.platform + (st.scriptKey !== st.platform ? '(键=' + st.scriptKey + ')' : '') + '/' +
-        st.quality + (st.search ? ' search' : ''));
       let r: UrlResolveOutcome | null = null;
       try {
         r = st.search
