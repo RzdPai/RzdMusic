@@ -1981,43 +1981,38 @@ export struct SettingsDetailPage {
       `extended=${this.store.getNetworkExtendedQuality(wifi)} effective=${this.store.getNetworkPlayQuality(wifi)}`);
   }
 
+  /** 基础 + 拓展 合并成一条音质表（顺序 = 由低到高，与回退链同一口径）。 */
+  private allQualityLabels(): string[] {
+    return this.qualityRowLabels[0].concat(this.qualityRowLabels[1]);
+  }
+
+  /** 合并表的 value 列表。 */
+  private allQualityValues(): string[] {
+    return this.qualityRowValues[0].concat(this.qualityRowValues[1]);
+  }
+
   @Builder
   private NetworkQualitySettings(wifi: boolean, title: string) {
     this.SubTitle(title)
-    this.SubTitle('基础音质')
-    this.CapsuleSelector(this.qualityRowLabels[0],
-      this.qualityRowValues[0].indexOf(this.networkBaseQuality(wifi)), (index: number) => {
-        this.store.setNetworkBaseQuality(wifi, this.qualityRowValues[0][index]);
-        this.logNetworkQuality(wifi, 'base');
+    // ★★★ 2026-12-02（用户："我设置的网络下默认音质是 128k，它却直接从最高开始试"）：
+    //   原来是**两组控件**：基础音质（128K/320K/FLAC/24Bit）+ 拓展音质（开/关 + Hi-Res…母带），
+    //   而生效值取自 `getNetworkPlayQuality()`：**拓展开关一开就取拓展档**，
+    //   于是"基础选了 128K、拓展开关还开着（=master）"⇒ 实际生效 master，回退链从最高档开始试。
+    //   ⇒ 这里合并成**一个**选择器（基础+拓展共 8 档），选中即写 `setNetworkPlayQuality()`：
+    //     选标准档会自动关掉拓展、选拓展档会自动打开 —— 生效值永远等于用户看到的那一档。
+    // ⚠️ `@Builder` 体内不能写 `const` 之类的普通语句，取值一律走方法内联调用。
+    this.SubTitle('音质')
+    this.CapsuleSelector(this.allQualityLabels(),
+      this.allQualityValues().indexOf(this.store.getNetworkPlayQuality(wifi)), (index: number) => {
+        const values: string[] = this.allQualityValues();
+        if (index < 0 || index >= values.length) {
+          return;
+        }
+        this.store.setNetworkPlayQuality(wifi, values[index]);
+        this.logNetworkQuality(wifi, 'combined');
       })
-    this.SubTitle('拓展音质')
-    Column() {
-      CapsuleSegmentButtonV2({
-        items: this.networkQualityModeItems,
-        selectedIndex: this.networkExtendedEnabled(wifi) ? 1 : 0,
-        $selectedIndex: (index: number): void => {
-          this.store.setNetworkExtendedEnabled(wifi, index === 1);
-          this.logNetworkQuality(wifi, 'segment-mode');
-        },
-        buttonBackgroundColor: ColorMetrics.resourceColor($r('app.color.capsule_background')),
-        buttonMinHeight: LengthMetrics.vp(40),
-        buttonBorderRadius: LengthMetrics.vp(20),
-        itemMinHeight: LengthMetrics.vp(40),
-        itemBorderRadius: LengthMetrics.vp(20),
-        itemFontColor: ColorMetrics.resourceColor($r('sys.color.font_primary')),
-        itemSelectedFontColor: ColorMetrics.resourceColor($r('sys.color.font_on_primary')),
-        itemSelectedBackgroundColor: ColorMetrics.resourceColor(this.themeState.color)
-      })
-    }
-    .width('100%')
-    .padding({ top: 4, bottom: 4 })
-    if (this.networkExtendedEnabled(wifi)) {
-      this.CapsuleSelector(this.qualityRowLabels[1],
-        this.qualityRowValues[1].indexOf(this.networkExtendedQuality(wifi)), (index: number) => {
-          this.store.setNetworkExtendedQuality(wifi, this.qualityRowValues[1][index]);
-          this.logNetworkQuality(wifi, 'extended');
-        })
-    }
+    // 旧的「拓展音质 开/关 + 拓展档」两组控件已合并进上面的单一选择器：
+    // 选标准档自动关拓展、选拓展档自动开拓展 ⇒ 生效值永远等于用户看到的那一档。
     Text('当前生效音质：' + this.networkEffectiveQualityLabel(wifi))
       .fontSize($r('sys.float.Caption_M'))
       .fontColor(this.themeState.color)
