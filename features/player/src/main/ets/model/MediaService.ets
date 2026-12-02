@@ -1141,17 +1141,11 @@ export class MediaService {
     if (path.length === 0) {
       return false;
     }
-    try {
-      if (fs.accessSync(path)) {
-        return true;
-      }
-    } catch (_error) {
-      // 落到下面的"打开试试"
-    }
-    // ★★★ 2026-11-19（用户：「直接导入音乐文件会提示文件已经不存在了」）：
-    //   **单个文件导入**（AudioViewPicker）拿到的是**媒体 URI**（`file://media/...`），
-    //   `fs.accessSync(uri)` 对它返回 false / 抛错 —— 但 `fs.openSync(uri)` 是能打开的。
-    //   ⇒ 判存在改成"access 不行就 open 一下再关"，两种来源（docs 路径 / media URI）都能覆盖。
+    // ★★★ 2026-12-02（用户："导入文件夹…重启软件后半正常（能打开播放器但是没法播放）"）：
+    //   **不能再用 `fs.accessSync` 当"能播"的判据** —— 外部文件（`file://docs/…` 或
+    //   `/storage/…`）在**临时授权失效**后，accessSync 仍可能返回 true（它只看得到文件存在），
+    //   于是这里放行、播放器打开时才报权限错，表现就是"能打开播放器但不出声"。
+    //   ⇒ 一律**真开一次**再关：能 open 才是真的拿得到读权限。
     let file: fs.File | undefined = undefined;
     try {
       file = fs.openSync(path, fs.OpenMode.READ_ONLY);
@@ -3307,7 +3301,7 @@ export class MediaService {
       if (!this.localFileExists(queueSong.url)) {
         this.appendPlayLog('[播放] local file gone: ' + queueSong.url);
         // 副本丢了要明确告诉用户，不能静默失败（用户以为是播放器坏了）
-        this.toast('文件已经不在了，请重新导入');
+        this.toast('文件授权已失效，请重新导入');
         this.getAppState().isResolving = false;
         return;
       }

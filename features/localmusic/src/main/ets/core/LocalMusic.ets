@@ -379,18 +379,25 @@ export class LocalMusic {
     // ★ 2026-11-19：**先看原文件**（不复制那批）——旧数据 `srcPath` 为空，自动退回沙箱副本。
     const direct: LocalSongEntry | undefined = this.byKey.get(key);
     if (direct !== undefined && direct.srcPath.length > 0) {
-      // ★ 2026-12-02：不复制音频后，临时授权会随应用被回收/重启失效 ——
-      //   先验一下可达性：不可达就返回空串，由 UI 提示"重新导入以重新授权"，
-      //   不要把一个失效 URI 丢给播放器（那会报一个和"文件不存在"无关的错误码）。
+      // ★ 2026-12-02：不复制音频后，临时授权会随应用被回收/重启失效。
+      //   ⚠️ 不能用 `fs.accessSync` 判断：授权失效时它对**存在的外部文件**仍返回 true
+      //   （它不校验读权限），结果就是"能打开播放器但不出声"。这里**真开一次**再关。
+      let probe: fs.File | undefined = undefined;
       try {
-        if (fs.accessSync(direct.srcPath)) {
-          return direct.srcPath;
-        }
+        probe = fs.openSync(direct.srcPath, fs.OpenMode.READ_ONLY);
+        return direct.srcPath;
       } catch (e) {
-        appendPlayLog('[本地音乐] src not accessible (need re-auth): ' + direct.srcPath.substring(0, 80));
+        appendPlayLog('[本地音乐] re-auth needed: ' + direct.srcPath.substring(0, 80));
         return '';
+      } finally {
+        try {
+          if (probe !== undefined) {
+            fs.closeSync(probe);
+          }
+        } catch (_e2) {
+          // 关不上就算了
+        }
       }
-      return direct.srcPath;
     }
     const song: LocalSongEntry | undefined = this.byKey.get(key);
     if (song === undefined) {
@@ -725,8 +732,7 @@ export class LocalMusic {
       hilog.info(DOMAIN, TAG, 'pick folder ended: %{public}s', JSON.stringify(e));
       // ★ 2026-12-02：手机上"选文件夹"要 API 26+；老系统可能直接不支持 ⇒ 给出可执行的替代方案
       appendPlayLog('[本地音乐] pick folder failed: ' + JSON.stringify(e).substring(0, 120));
-      return emptyResult('没能打开文件夹选择（手机上的"选文件夹"需要 HarmonyOS 6.0 / API 26 及以上）。' +
-        '请改用「选择音乐文件」多选导入');
+      return emptyResult('无法打开文件选择，请改用「导入音乐」');
     }
     if (results.length === 0) {
       return emptyResult('没有选择文件夹');
@@ -751,7 +757,7 @@ export class LocalMusic {
       }
     }
     if (uris.length === 0) {
-      return emptyResult('无法读取该文件夹内容（系统未授予枚举权限）。请改用「选择音乐文件」多选导入，或把音乐放到应用可访问目录后重试');
+      return emptyResult('无法读取该文件夹，请改用「导入音乐」选文件');
     }
     return await this.importUris(uris);
   }
