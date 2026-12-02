@@ -25,11 +25,12 @@
  *     getUIContext().getHostContext() 拿到）。
  *  7) 删掉了 listen 的 PlaySession / AudioCache / DownloadManager 依赖（RzdMusic 里没有对应类）。
  *
- * 为什么是「导入」而不是「记住文件路径」：Picker 返回的 URI 只有**临时权限**
- * （官方：「待退出应用后台后，获取的临时权限就会失效」）；跨重启要 `fileShare.persistPermission`，
- * 那是**受限 ACL 权限**（`ohos.permission.FILE_ACCESS_PERSIST`），上架会被驳回
- * （2026-12-02 实测被驳）。⇒ 走官方对普通应用的标准做法：**选中即拷一份**到
- * `files/local_music/`，零权限、退后台不掉、重启还在。
+ * ★★ 2026-12-02 定稿（用户："关键就是不要复制就两份，临时就临时吧"）：
+ *   **不复制音频**，只记 Picker 给的原文件 URI（临时授权），播放时直接读原文件。
+ *   - 不声明 `ohos.permission.FILE_ACCESS_PERSIST`（受限 ACL，上架被驳）；
+ *   - 临时授权在应用被回收 / 设备重启后会失效 ⇒ 那几首歌表现为"授权已失效"，
+ *     用户重新走一次「导入音乐」选同一个文件即可**重新授权**（命中指纹会刷新 srcPath，
+ *     不会产生第二份条目、也不会占两份空间）；
  *
  * 落盘布局（与 listen 完全一致）：
  *   files/local_music/index.json                  { version, songs, lists, autoMatchLyric }
@@ -143,9 +144,8 @@ export interface LocalSongEntry {
    * ★★★ 2026-11-19（用户：「本地歌曲导入会**复制一份**，占两份空间」）：
    * **原文件的路径或 URI**（Picker 给的 `file://docs/...` 或绝对路径）。
    *
-   * 新导入会**先复制进沙箱**（`${dir}/${key}${ext}`），`srcPath` 指向那份副本，
-   * 同时 `file` 也写上副本名；复制失败（极少数：空间不足）才退回原 URI（仅本次会话可播）。
-   * `getPlayPath()` 优先 `srcPath`，为空才退回 `${dir}/${file}`。
+   * 新导入**只记原文件 URI**（不复制、不占第二份空间）；`file` 只在历史数据里非空。
+   * `getPlayPath()` 优先 `srcPath`（并验可达性），为空才退回 `${dir}/${file}`。
    */
   srcPath: string;
   /** 封面文件名（covers/ 下），没有内嵌封面时为空串 */
@@ -379,6 +379,17 @@ export class LocalMusic {
     // ★ 2026-11-19：**先看原文件**（不复制那批）——旧数据 `srcPath` 为空，自动退回沙箱副本。
     const direct: LocalSongEntry | undefined = this.byKey.get(key);
     if (direct !== undefined && direct.srcPath.length > 0) {
+      // ★ 2026-12-02：不复制音频后，临时授权会随应用被回收/重启失效 ——
+      //   先验一下可达性：不可达就返回空串，由 UI 提示"重新导入以重新授权"，
+      //   不要把一个失效 URI 丢给播放器（那会报一个和"文件不存在"无关的错误码）。
+      try {
+        if (fs.accessSync(direct.srcPath)) {
+          return direct.srcPath;
+        }
+      } catch (e) {
+        appendPlayLog('[本地音乐] src not accessible (need re-auth): ' + direct.srcPath.substring(0, 80));
+        return '';
+      }
       return direct.srcPath;
     }
     const song: LocalSongEntry | undefined = this.byKey.get(key);
@@ -859,29 +870,32 @@ export class LocalMusic {
       }
       const fingerprint: string = `${size}_${label.toLowerCase()}`;
       if (this.byFingerprint.has(fingerprint)) {
+        // ★★★ 2026-12-02（不复制之后，临时授权会随重启失效）：
+        //   用户重新选同一个文件时**刷新已存在条目的 srcPath**（等于重新授权），
+        //   既不产生第二份，也不会因为旧 URI 失效而永远播不了。
+        let refreshed: boolean = false;
+        for (let i: number = 0; i < this.songs.length; i++) {
+          if (this.songs[i].fingerprint === fingerprint && this.songs[i].srcPath !== uri) {
+            this.songs[i].srcPath = uri;
+            this.songs[i].file = '';
+            refreshed = true;
+            break;
+          }
+        }
+        if (refreshed) {
+          this.persist();
+          appendPlayLog('[本地音乐] re-auth existing ' + label);
+        }
         return 'skipped';
       }
       const key: string = this.nextKey();
-      // ★★★ 2026-12-02（上架被驳：`ohos.permission.FILE_ACCESS_PERSIST` 是**受限 ACL 权限**）：
-      //   官方对普通应用的标准做法是"**Picker 临时授权 + 自己保存一份**"，而不是持久化授权。
-      //   ⇒ 导入时把音频**复制**到沙箱（`${dir}/${key}${ext}`），之后就用这份副本播放，
-      //     重启/换机都不会"文件不见了"，也不需要任何受限权限。
-      //   ⚠️ 代价是占一份空间（用户 2026-11-19 曾要求不复制；但没有 ACL 权限时，
-      //     "不复制"必然导致重启后本地歌全部失效 —— 只能二选一，规则优先）。
-      const copyName: string = key + (ext.length > 0 ? ext : '.mp3');
-      const copyPath: string = `${this.dir}/${copyName}`;
-      let copied: boolean = false;
-      try {
-        if (src === null) {
-          src = fs.openSync(uri, fs.OpenMode.READ_ONLY);
-        }
-        fs.copyFileSync(src.fd, copyPath);
-        copied = fs.accessSync(copyPath);
-      } catch (e) {
-        appendPlayLog('[本地音乐] copy to sandbox failed ' + (e as Error).message.substring(0, 80));
-        copied = false;
-      }
-      const srcPath: string = copied ? copyPath : uri;
+      // ★★★ 2026-12-02（用户定稿）："关键就是不要复制就两份，临时就临时吧"
+      //   ⇒ **不复制音频**，`srcPath` 直接记 Picker 给的原文件 URI，靠它的**临时授权**播。
+      //   代价：应用被系统回收/设备重启后临时授权失效，该歌会"文件不存在"——
+      //   届时界面提示用户重新走一次「导入音乐」，把同一个文件再选一次即可恢复
+      //   （`importOne` 命中同名同大小指纹时会**刷新已存在条目的 srcPath**，不会产生第二份）。
+      //   封面仍抽成 `covers/<key>.jpg`（几十 KB，列表/背景都要用，复制是划算的）。
+      const srcPath: string = uri;
       closeQuietly(src);
       src = null;
 
@@ -917,8 +931,8 @@ export class LocalMusic {
       }
       const entry: LocalSongEntry = {
         key: key,
-        // 复制成功 ⇒ 沙箱副本名（重启后仍可播）；失败才退回原路径（本次会话内可播）
-        file: copied ? copyName : '',
+        // 不复制 ⇒ 音频永远不落沙箱（`file` 只在历史数据里非空）
+        file: '',
         srcPath: srcPath,
         cover: meta.coverFile,
         lrc: lrc,

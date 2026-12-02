@@ -402,7 +402,10 @@ export struct LocalMusicPage {
     }
     const target: SongItem = this.items[index];
     if (target.url.length === 0) {
-      this.toast('本地文件路径无效，请重新导入');
+      // ★ 2026-12-02（不复制音频之后）：最常见的原因是**临时授权已失效**
+      //   （应用被系统回收 / 设备重启）。重新走一次「导入音乐」选同一个文件即可恢复授权，
+      //   且不会产生第二份（`importOne` 命中指纹会刷新已有条目的 srcPath）。
+      this.toast('该文件授权已失效，请在「导入音乐」里重新选择它（不会重复导入）');
       return;
     }
     // 复制队列快照，避免列表刷新后引用失效
