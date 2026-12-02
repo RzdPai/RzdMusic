@@ -687,9 +687,15 @@ export class LocalMusic {
   /**
    * 让用户选一个音乐目录（DocumentViewPicker 的 FOLDER 模式）并导入目录里的文件
    *
-   * 手机端一次只能选一个目录（allowsMulFolderSelection 在 Phone 上无效）。
-   * 目录 URI 能不能用 fs.listFileSync 枚举，官方文档没有明说 —— 失败时明确告诉
-   * 用户改用「选择音乐文件」，不要静默什么都不发生（真机验证项，见 LOCAL_MUSIC.md）。
+   * ★★ 2026-12-02（查官方文档核实）：**手机支持"选文件夹"是 API 26.0.0 起新增的能力**
+   *   （`DocumentSelectMode.FOLDER` 在 Phone 上从 API 26 才开始生效；API 23+ 才取消目录
+   *    选择数量限制）。这**不是**权限，替代不了 `FILE_ACCESS_PERSIST`：
+   *    官方《授权持久化》文档明确写了 persist/activate/revoke 三个接口**都需要**
+   *    `ohos.permission.FILE_ACCESS_PERSIST`。
+   *   ⇒ 我们的口径保持不变：Picker 拿到**临时授权** → **复制进沙箱** → 零权限、可长期使用。
+   *
+   * 手机端一次只能选一个目录（`allowsMulFolderSelection` 在 Phone 上无效）。
+   * 老系统（< API 26）上 FOLDER 模式可能不生效 ⇒ 明确提示改用「选择音乐文件」多选。
    */
   async importFolder(context: common.UIAbilityContext): Promise<ImportResult> {
     let results: string[] = [];
@@ -706,7 +712,10 @@ export class LocalMusic {
       results = await documentPicker.select(options);
     } catch (e) {
       hilog.info(DOMAIN, TAG, 'pick folder ended: %{public}s', JSON.stringify(e));
-      return emptyResult('没有选择文件夹');
+      // ★ 2026-12-02：手机上"选文件夹"要 API 26+；老系统可能直接不支持 ⇒ 给出可执行的替代方案
+      appendPlayLog('[本地音乐] pick folder failed: ' + JSON.stringify(e).substring(0, 120));
+      return emptyResult('没能打开文件夹选择（手机上的"选文件夹"需要 HarmonyOS 6.0 / API 26 及以上）。' +
+        '请改用「选择音乐文件」多选导入');
     }
     if (results.length === 0) {
       return emptyResult('没有选择文件夹');
