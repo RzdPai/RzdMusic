@@ -25,11 +25,11 @@
  *     getUIContext().getHostContext() 拿到）。
  *  7) 删掉了 listen 的 PlaySession / AudioCache / DownloadManager 依赖（RzdMusic 里没有对应类）。
  *
- * 为什么是「导入」而不是「记住文件路径」：Picker 返回的 URI 只有临时权限，
- * 官方文档写明「待退出应用后台后，获取的临时权限就会失效」；要跨重启就得
- * fileShare.persistPermission，那需要受限 ACL 权限（ohos.permission.FILE_ACCESS_PERSIST），
- * 而受限权限只批给「克隆 / 备份 / 同步」场景，音乐播放器申请不下来。所以选中即拷贝一份到
- * files/local_music/：零权限、退后台不掉、重启还在。详见 listen/docs/LOCAL_MUSIC.md。
+ * 为什么是「导入」而不是「记住文件路径」：Picker 返回的 URI 只有**临时权限**
+ * （官方：「待退出应用后台后，获取的临时权限就会失效」）；跨重启要 `fileShare.persistPermission`，
+ * 那是**受限 ACL 权限**（`ohos.permission.FILE_ACCESS_PERSIST`），上架会被驳回
+ * （2026-12-02 实测被驳）。⇒ 走官方对普通应用的标准做法：**选中即拷一份**到
+ * `files/local_music/`，零权限、退后台不掉、重启还在。
  *
  * 落盘布局（与 listen 完全一致）：
  *   files/local_music/index.json                  { version, songs, lists, autoMatchLyric }
@@ -143,12 +143,9 @@ export interface LocalSongEntry {
    * ★★★ 2026-11-19（用户：「本地歌曲导入会**复制一份**，占两份空间」）：
    * **原文件的路径或 URI**（Picker 给的 `file://docs/...` 或绝对路径）。
    *
-   * 新导入一律**只记这个、不复制**；播放时直接读它。
-   * `file` 只在"历史数据（当初复制进沙箱的那批）"里非空 —— 两者取其一：
+   * 新导入会**先复制进沙箱**（`${dir}/${key}${ext}`），`srcPath` 指向那份副本，
+   * 同时 `file` 也写上副本名；复制失败（极少数：空间不足）才退回原 URI（仅本次会话可播）。
    * `getPlayPath()` 优先 `srcPath`，为空才退回 `${dir}/${file}`。
-   *
-   * ⚠️ 访问原文件依赖**持久化授权**（`fileShare.persistPermission` + 每次启动
-   * `activatePermission`），见 `persistFolderAccess()` / `activatePersistedAccess()`。
    */
   srcPath: string;
   /** 封面文件名（covers/ 下），没有内嵌封面时为空串 */
@@ -203,8 +200,9 @@ interface LocalIndex {
   version: number;
   songs: LocalSongEntry[];
   /**
-   * ★ 2026-11-19：已经**持久化授权**过的 URI（文件夹或单个文件）。
-   * 每次启动要按它 `activatePermission()`，否则原文件读不到（"文件不见了"）。
+   * @deprecated 2026-12-02：**不再使用**（旧的"持久化授权 URI"列表）。
+   * 保留字段只是为了**能读旧索引**（缺省当空数组），写回时一律空数组。
+   * 现在导入即把音频复制进沙箱，不需要任何持久化授权。
    */
   uris: string[];
   /** 非同步侧表：歌单 id -> 该歌单里的本地歌 key 列表（收藏用 'love' 键） */
@@ -243,7 +241,6 @@ export class LocalMusic {
 
   private dir: string = '';
   /** 已持久化授权的 URI（文件夹/单文件）；启动时逐个 activate */
-  private persistedUris: string[] = [];
   private coverDir: string = '';
   private ready: boolean = false;
   /** 导入顺序（旧 -> 新）；界面用 getSongs() / getSongItems() 取倒序 */
@@ -286,7 +283,6 @@ export class LocalMusic {
     this.load();
     // ★ 2026-11-19：本地歌改成**直接引用原文件**（不再复制）⇒ 每次启动必须激活已持久化的授权，
     //   否则系统库里权限还在、但本进程用不了，表现就是"本地歌全不见了"。
-    void this.activatePersistedAccess();
     // 播放侧不能反向依赖本模块（本模块依赖 player），所以由这里把「本地歌取词」
     // 注册进播放链路：MediaService 遇到 source === 'local' 时回调它。
     setLocalLyricResolver((song: SongItem): Promise<string> => this.resolveLyricForPlayback(song));
@@ -379,71 +375,6 @@ export class LocalMusic {
   }
 
   /** 沙箱里的绝对音频路径；文件不在了返回空串（用户清过数据 / 文件被误删） */
-  /**
-   * **把 Picker 给的临时授权持久化**（用户 2026-11-19：本地歌改成直接引用原文件）。
-   *
-   * 不持久化的话：应用重启 / 设备重启后临时权限失效 ⇒ 歌单里的本地歌全部"文件不见了"。
-   * 官方要求：`ohos.permission.FILE_ACCESS_PERSIST`（已声明）+ 只能对**已拿到临时权限**的 URI 做。
-   * @param uris 刚由 Picker 返回（或目录内文件所属目录）的 URI 列表
-   */
-  private async persistAccess(uris: string[]): Promise<void> {
-    if (uris.length === 0) {
-      return;
-    }
-    try {
-      if (!canIUse('SystemCapability.FileManagement.AppFileService.FolderAuthorization')) {
-        appendPlayLog('[本地音乐] 本机不支持持久化授权能力，重启后可能需要重新选择文件');
-        return;
-      }
-      const policies: fileShare.PolicyInfo[] = [];
-      for (let i: number = 0; i < uris.length; i++) {
-        const uri: string = uris[i];
-        if (uri.length === 0 || this.persistedUris.indexOf(uri) >= 0) {
-          continue;
-        }
-        policies.push({ uri: uri, operationMode: fileShare.OperationMode.READ_MODE });
-        this.persistedUris.push(uri);
-      }
-      if (policies.length === 0) {
-        return;
-      }
-      await fileShare.persistPermission(policies);
-      appendPlayLog('[本地音乐] persistPermission ok n=' + policies.length);
-      this.persist();
-    } catch (err) {
-      appendPlayLog('[本地音乐] persistPermission failed: ' +
-        JSON.stringify(err).substring(0, 160));
-    }
-  }
-
-  /**
-   * 启动时**激活**已持久化的授权（不激活的话权限在系统库里但用不了）。
-   *
-   * 官方注意点：按需激活，别全量；这里只有"用户导入过的目录/文件"这几个，量很小。
-   */
-  private async activatePersistedAccess(): Promise<void> {
-    if (this.persistedUris.length === 0) {
-      return;
-    }
-    try {
-      if (!canIUse('SystemCapability.FileManagement.AppFileService.FolderAuthorization')) {
-        return;
-      }
-      const policies: fileShare.PolicyInfo[] = [];
-      for (let i: number = 0; i < this.persistedUris.length; i++) {
-        policies.push({
-          uri: this.persistedUris[i],
-          operationMode: fileShare.OperationMode.READ_MODE
-        });
-      }
-      await fileShare.activatePermission(policies);
-      appendPlayLog('[本地音乐] activatePermission ok n=' + policies.length);
-    } catch (err) {
-      appendPlayLog('[本地音乐] activatePermission failed: ' +
-        JSON.stringify(err).substring(0, 160));
-    }
-  }
-
   getPlayPath(key: string): string {
     // ★ 2026-11-19：**先看原文件**（不复制那批）——旧数据 `srcPath` 为空，自动退回沙箱副本。
     const direct: LocalSongEntry | undefined = this.byKey.get(key);
@@ -745,7 +676,6 @@ export class LocalMusic {
       const documentPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
       const uris: string[] = await documentPicker.select(options);
       // ★ 2026-11-19：不复制文件了 ⇒ 必须把这批文件的授权**持久化**，否则重启后读不到
-      await this.persistAccess(uris);
       return await this.importUris(uris);
     } catch (e) {
       // 用户取消也会走到这里（错误码里带 cancel），不当成失败提示
@@ -785,7 +715,6 @@ export class LocalMusic {
     hilog.info(DOMAIN, TAG, 'picked folder uri=%{public}s', folderUri.substring(0, 160));
     // ★ 2026-11-19（用户：API26 支持授权整个目录）：**授权这一个目录就够了** ——
     //   目录内所有文件（含以后新增的）都覆盖，不用逐个文件授权。
-    await this.persistAccess([folderUri]);
     let uris: string[] = listFolderFiles(folderUri);
     // 仍为空：再尝试把 URI 编码形式解码后枚举
     if (uris.length === 0) {
@@ -924,11 +853,26 @@ export class LocalMusic {
         return 'skipped';
       }
       const key: string = this.nextKey();
-      // ★★★ 2026-11-19（用户：「本地导入会复制一份，占两份空间」）：**不再复制音频文件**。
-      //   直接把 Picker 给的原路径/URI 记进 `srcPath`，播放时直接读它。
-      //   封面仍会抽成 `covers/<key>.jpg`（几十 KB，且列表/背景都要用，复制是划算的）。
-      //   旧数据（`file` 非空、`srcPath` 空）继续用沙箱副本播放，互不影响。
-      const srcPath: string = uri;
+      // ★★★ 2026-12-02（上架被驳：`ohos.permission.FILE_ACCESS_PERSIST` 是**受限 ACL 权限**）：
+      //   官方对普通应用的标准做法是"**Picker 临时授权 + 自己保存一份**"，而不是持久化授权。
+      //   ⇒ 导入时把音频**复制**到沙箱（`${dir}/${key}${ext}`），之后就用这份副本播放，
+      //     重启/换机都不会"文件不见了"，也不需要任何受限权限。
+      //   ⚠️ 代价是占一份空间（用户 2026-11-19 曾要求不复制；但没有 ACL 权限时，
+      //     "不复制"必然导致重启后本地歌全部失效 —— 只能二选一，规则优先）。
+      const copyName: string = key + (ext.length > 0 ? ext : '.mp3');
+      const copyPath: string = `${this.dir}/${copyName}`;
+      let copied: boolean = false;
+      try {
+        if (src === null) {
+          src = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+        }
+        fs.copyFileSync(src.fd, copyPath);
+        copied = fs.accessSync(copyPath);
+      } catch (e) {
+        appendPlayLog('[本地音乐] copy to sandbox failed ' + (e as Error).message.substring(0, 80));
+        copied = false;
+      }
+      const srcPath: string = copied ? copyPath : uri;
       closeQuietly(src);
       src = null;
 
@@ -964,8 +908,8 @@ export class LocalMusic {
       }
       const entry: LocalSongEntry = {
         key: key,
-        // 旧字段留空：新导入不再往沙箱放音频副本
-        file: '',
+        // 复制成功 ⇒ 沙箱副本名（重启后仍可播）；失败才退回原路径（本次会话内可播）
+        file: copied ? copyName : '',
         srcPath: srcPath,
         cover: meta.coverFile,
         lrc: lrc,
@@ -1483,7 +1427,6 @@ export class LocalMusic {
   // ------------------------------------------------------------ 落盘
 
   private load(): void {
-    // ★ 2026-11-19：先把"已持久化授权的 URI"读回来，init 里再 activate（见 `activatePersistedAccess`）。
     this.songs = [];
     this.lists = new Map<string, string[]>();
     this.byKey.clear();
@@ -1499,7 +1442,6 @@ export class LocalMusic {
           this.autoMatch = raw.autoMatchLyric;
         }
         // ★ 2026-11-19：读回已持久化授权的 URI（旧索引没有这个字段 ⇒ 空数组）
-        this.persistedUris = Array.isArray(raw.uris) ? raw.uris : [];
       } catch (e) {
         hilog.error(DOMAIN, TAG, 'parse index failed: %{public}s', JSON.stringify(e));
       }
@@ -1727,7 +1669,8 @@ export class LocalMusic {
     const index: LocalIndex = {
       version: INDEX_VERSION,
       songs: this.songs,
-      uris: this.persistedUris,
+      // 旧字段：不再使用（导入即复制进沙箱），写空数组保持索引结构兼容
+      uris: [],
       lists: this.snapshot(),
       autoMatchLyric: this.autoMatch
     };

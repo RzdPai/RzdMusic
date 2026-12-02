@@ -30,14 +30,9 @@
       {
         "name": "ohos.permission.INTERNET"
       },
-      // ★★★ 2026-11-19（用户：「本地导入会复制一份，占两份空间」）：
-      //   改成**直接引用原文件**后，必须拿到**持久化授权**，否则应用重启/设备重启后
-      //   之前 Picker 给的临时权限就失效，歌单里的本地歌会全部"文件不见了"。
-      //   官方：ohos.fileshare.persistPermission / activatePermission 需要这个权限
-      //   （system_grant，声明即生效，不需要运行时弹窗）。
-      {
-        "name": "ohos.permission.FILE_ACCESS_PERSIST"
-      },
+      // ★ 2026-12-02：**已移除 `ohos.permission.FILE_ACCESS_PERSIST`**（受限 ACL 权限，
+      //   上架审核被驳）。本地音乐改回官方标准做法：Picker 选中后**复制进沙箱**播放，
+      //   不再需要持久化授权（见 `features/localmusic/.../LocalMusic.ets` 的 importOne）。
       {
         "name": "ohos.permission.GET_NETWORK_INFO"
       },
