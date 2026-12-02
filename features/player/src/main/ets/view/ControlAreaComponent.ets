@@ -282,10 +282,6 @@ export struct ControlAreaComponent {
   @Local showMenuTuning: boolean = false;
   /** 「定时关闭」子页（用户 2026-11-28 要求加进播放页歌曲菜单）。 */
   @Local showMenuSleep: boolean = false;
-  /** 「失败回退策略」子页（用户 2026-11-29：音质优先 / 播放优先）。 */
-  @Local showMenuFallback: boolean = false;
-  /** 当前回退策略：0 播放优先 / 1 音质优先。 */
-  @Local fallbackStrategy: number = 0;
   /** 升降调半音数（0=原调）。 */
   @Local tuningPitch: number = 0;
   /** 5 段 EQ 增益（dB）：60 / 230 / 910 / 3.6k / 14k。 */
@@ -388,7 +384,6 @@ export struct ControlAreaComponent {
     this.showMenuQuality = false;
     this.showMenuSpeed = false;
     this.showMenuSleep = false;
-    this.showMenuFallback = false;
     this.showMenuLyric = false;
     this.menuQualityMode = 'switch';
   }
@@ -420,9 +415,6 @@ export struct ControlAreaComponent {
       this.showMenuSpeed = true;
     } else if (page === 'sleep') {
       this.showMenuSleep = true;
-    } else if (page === 'fallback') {
-      this.fallbackStrategy = this.store.getFallbackStrategy();
-      this.showMenuFallback = true;
     } else if (page === 'lyric') {
       this.showMenuLyric = true;
     } else if (page === 'tuning') {
@@ -550,7 +542,7 @@ export struct ControlAreaComponent {
 
   /** @returns 当前是否在歌曲菜单的某个子页（音质/播放设置/加歌单…）。 */
   private menuSubPageOpen(): boolean {
-    return this.showMenuQuality || this.showMenuSpeed || this.showMenuSleep || this.showMenuFallback ||
+    return this.showMenuQuality || this.showMenuSpeed || this.showMenuSleep ||
       this.showMenuTuning ||
       this.showMenuPlaylist || this.showMenuLyric;
   }
@@ -566,7 +558,6 @@ export struct ControlAreaComponent {
     //   新增子页忘了在这里复位 —— `menuSubPageOpen()` 里算了它、`backToMenuRoot()` 却漏了，
     //   于是"返回"后仍停在定时关闭那一页。
     this.showMenuSleep = false;
-    this.showMenuFallback = false;
   }
 
   private closeMenuSheet(): void {
@@ -1205,8 +1196,6 @@ export struct ControlAreaComponent {
         this.SpeedRows()
       } else if (this.showMenuSleep) {
         this.SleepRows()
-      } else if (this.showMenuFallback) {
-        this.FallbackRows()
         } else if (this.showMenuTuning) {
         this.TuningRows()
       } else if (this.showMenuQuality) {
@@ -1311,12 +1300,8 @@ export struct ControlAreaComponent {
         })
           .width('100%')
           .height(ControlAreaComponent.MENU_ROW_H_VP)
-        // ★★★ 2026-11-29（用户："再加个降音质，显示在右上角，可以选择音质优先还是播放优先"）：
-        //   与「倍速」「定时关闭」同一层级；右侧直接显示当前策略，不用点进去才知道。
-        this.MenuRow('失败回退 · ' + this.fallbackStrategyLabel(), $r('sys.symbol.arrow_down_circle'),
-          (): void => {
-            this.openSheetFor('fallback');
-          })
+        // ★ 2026-12-02（用户："那个失败回退从歌曲菜单移动到播放设置页"）：
+        //   这一行已移到 设置 → 播放设置（`SettingsDetailPage`），菜单里不再有。
         // ★★ 2026-11-28（用户："播放页的歌曲菜单里面加个定时关闭"）：
         //   与「倍速」同一层级；右侧直接显示当前定时状态（剩余时间 / 播完本曲）。
         this.MenuRow(this.sleepMenuLabel(), $r('sys.symbol.moon'), (): void => {
@@ -1564,63 +1549,6 @@ export struct ControlAreaComponent {
     })
   }
 
-  /**
-   * 「失败回退策略」子页（用户 2026-11-29）。
-   *
-   * - **播放优先**（默认）：同一音源把音质一路降到底（flac→320k→128k），全都不行才换源；
-   * - **音质优先**：先用当前音质把所有音源试一遍，再降一档、再试一遍，最后才报失败。
-   *
-   * 落盘走 `MusicStoreService.setFallbackStrategy()`，`SourceFallbackUtil` 读它决定尝试顺序。
-   */
-  @Builder
-  private FallbackRows() {
-    Text('失败回退策略')
-      .fontSize(18)
-      .fontWeight(FontWeight.Bold)
-      .fontColor($r('app.color.font_primary'))
-      .margin({ top: 8, bottom: 4 })
-
-    Text(this.fallbackStrategy === 1
-      ? '先用当前音质把所有音源试一遍，全都不行再降一档继续试'
-      : '同一音源先把音质一路降到底，全都不行才换下一个音源')
-      .fontSize(13)
-      .fontColor($r('app.color.font_tertiary'))
-      .margin({ bottom: 8 })
-
-    ForEach(['播放优先', '音质优先'], (label: string, index: number) => {
-      Row() {
-        Text(label)
-          .fontSize(16)
-          .fontColor($r('app.color.font_primary'))
-          .layoutWeight(1)
-        if (this.fallbackStrategy === index) {
-          SymbolGlyph($r('sys.symbol.checkmark'))
-            .fontSize(18)
-            .fontColor([this.themeState.color])
-        }
-      }
-      .width('100%')
-      .height(48)
-      .padding({ left: 16, right: 16 })
-      .borderRadius(10)
-      .backgroundColor($r('app.color.background_secondary'))
-      .onClick((): void => {
-        this.fallbackStrategy = index;
-        this.store.setFallbackStrategy(index);
-        this.closeMenuSheet();
-        this.getUIContext().getPromptAction().showToast({
-          message: index === 1 ? '已设为音质优先：先试遍所有音源再降音质' : '已设为播放优先：先降音质再换源',
-          duration: 1800
-        });
-      })
-    }, (label: string) => 'menu-fallback-' + label)
-  }
-
-  /** 菜单行右侧显示的策略名。 */
-  private fallbackStrategyLabel(): string {
-    return this.fallbackStrategy === 1 ? '音质优先' : '播放优先';
-  }
-
   /** 菜单行显示的定时状态文案（未开启就是「定时关闭」）。 */
   private sleepMenuLabel(): string {
     const svc: SleepTimerService = SleepTimerService.getInstance();
@@ -1814,9 +1742,12 @@ export struct ControlAreaComponent {
     })
     .bindSheet(this.menuSheetOpen(), this.MenuSheet(), {
       systemMaterial: immersiveMedium(),
-      // 评论子页要整屏高度才够看（列表 + 两个页签）；菜单本身保持固定 360
-      // 评论 / 搜索歌词都是「列表型」子页，固定 416 只够看三四行 ⇒ 给大高度
-      height: this.showMenuComment || this.showMenuLyric ? SheetSize.LARGE : 416,
+      // ★★★ 2026-12-02（用户："这个歌曲菜单默认高度太低了。之前改过，但似乎并未生效"）：
+      //   原来主菜单写死 **416vp**，而菜单项已经加到（下载/添加到歌单/切换音质/倍速/调音/
+      //   投播/定时关闭/分享…）十几行 ⇒ 一打开就被截断，得手动往上拖。
+      //   现在主菜单用 `FIT_CONTENT`（按内容高度自适应、上限是屏高），
+      //   评论 / 搜索歌词这两个「列表型」子页仍给 LARGE。
+      height: this.showMenuComment || this.showMenuLyric ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
       dragBar: true,
       showClose: false,
       onDisappear: (): void => {

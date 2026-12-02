@@ -1116,6 +1116,28 @@ async function tryPlatformSearch(platform: string, name: string, singer: string,
     return null;
   }
   const platformName: string = sourceDisplayName(platform);
+  // ① 命中临时记忆 ⇒ 直接拿上次搜到的 songId 去取址（省掉一次在线搜索）
+  const memoId: string = readSearchMemo(platform, name, singer);
+  if (memoId.length > 0) {
+    appendPlayLog('[换平台] memo hit ' + platformName + '/' + memoId + ' ' + query);
+    const memoChain: string[] = getQualityChain(preferred, platform);
+    const memoBase: string = memoChain.length > 0 ? memoChain[0] : preferred;
+    const memoOutcome: UrlResolveOutcome | null = await tryQualities(platform, platform, memoId,
+      name, singer, memoChain, memoBase, false, null, options);
+    if (memoOutcome !== null) {
+      memoOutcome.switched = true;
+      memoOutcome.source = platform;
+      memoOutcome.songId = memoId;
+      appendPlayLog('[换平台] memo ok -> ' + platformName + ' (' + memoOutcome.quality + ')');
+      if (onNotice !== null) {
+        onNotice('已切换到' + platformName + '播放');
+      }
+      return memoOutcome;
+    }
+    // 记忆过期/该 track 已下架 ⇒ 删掉，继续走真搜索
+    searchMemo.delete(memoKeyOf(platform, name, singer));
+    appendPlayLog('[换平台] memo stale, fallback to search ' + platformName);
+  }
   appendPlayLog('[换平台] search ' + platformName + ': ' + query);
   if (onNotice !== null) {
     onNotice('正在切换到' + platformName + '搜索…');
@@ -1181,7 +1203,8 @@ async function tryPlatformSearch(platform: string, name: string, singer: string,
       if (hit.img.length > 0) {
         outcome.img = hit.img;
       }
-      appendPlayLog('[换平台] ok -> ' + platformName + ' (' + outcome.quality + ')');
+      writeSearchMemo(platform, name, singer, hit.songId);
+      appendPlayLog('[换平台] ok -> ' + platformName + ' (' + outcome.quality + ') memo saved');
       if (onNotice !== null) {
         onNotice('已切换到' + platformName + '播放');
       }
@@ -1649,6 +1672,75 @@ function orderedScripts(): LXUserApiInfo[] {
  * 按 {@link buildOrderedSteps} 的步骤顺序逐个尝试（播放路径专用）。
  * @returns 命中结果；全失败返回 null
  */
+/**
+ * 跨平台搜索的**临时记忆**（用户 2026-12-02："切换平台在线搜索比较慢，有没有加上临时记录来加快速度"）。
+ *
+ * 只记"**这首歌**在**这个平台**搜到的是哪个 songId"，命中后直接跳过 `lxSearch` 走取址。
+ *
+ * 防串歌（重点）：
+ * 1. key 里带**查询文本**（歌名 + 歌手，都做归一化），不同歌天然不同 key；
+ * 2. value 里再存一份归一化的 `name/singer`，复用时**逐字比对**，不一致就丢弃；
+ * 3. 只存"取址成功过"的条目（失败的搜索不值得记，反而会挡住下次重试）；
+ * 4. TTL 10 分钟 + 上限 200 条，过期/超限即失效。
+ */
+class PlatformSearchMemo {
+  songId: string = '';
+  name: string = '';
+  singer: string = '';
+  at: number = 0;
+}
+
+const SEARCH_MEMO_TTL_MS: number = 10 * 60 * 1000;
+const SEARCH_MEMO_MAX: number = 200;
+const searchMemo: Map<string, PlatformSearchMemo> = new Map<string, PlatformSearchMemo>();
+
+/** 归一化查询文本（去掉括号注记、空格、大小写差异）。 */
+function memoKeyOf(platform: string, name: string, singer: string): string {
+  const n: string = normalizeMatchText(name);
+  const s: string = normalizeMatchText(singer);
+  return platform + '|' + n + '|' + s;
+}
+
+/** 读缓存（校验名/歌手一致 + 未过期）。 */
+function readSearchMemo(platform: string, name: string, singer: string): string {
+  const key: string = memoKeyOf(platform, name, singer);
+  const hit: PlatformSearchMemo | undefined = searchMemo.get(key);
+  if (hit === undefined) {
+    return '';
+  }
+  if (Date.now() - hit.at > SEARCH_MEMO_TTL_MS) {
+    searchMemo.delete(key);
+    return '';
+  }
+  // ★ 双重校验：key 相同但内容对不上（归一化碰撞）也当没有
+  if (normalizeMatchText(hit.name) !== normalizeMatchText(name) ||
+    normalizeMatchText(hit.singer) !== normalizeMatchText(singer)) {
+    return '';
+  }
+  return hit.songId;
+}
+
+/** 写缓存（只记成功过的）。 */
+function writeSearchMemo(platform: string, name: string, singer: string, songId: string): void {
+  if (songId.length === 0) {
+    return;
+  }
+  const key: string = memoKeyOf(platform, name, singer);
+  const entry: PlatformSearchMemo = new PlatformSearchMemo();
+  entry.songId = songId;
+  entry.name = name;
+  entry.singer = singer;
+  entry.at = Date.now();
+  searchMemo.set(key, entry);
+  while (searchMemo.size > SEARCH_MEMO_MAX) {
+    const first: string | undefined = searchMemo.keys().next().value;
+    if (first === undefined) {
+      break;
+    }
+    searchMemo.delete(first);
+  }
+}
+
 /** 组内并发度（同一脚本内同时发出的请求数）。 */
 const RESOLVE_CONCURRENCY: number = 3;
 

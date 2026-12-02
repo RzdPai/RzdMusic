@@ -180,6 +180,8 @@ export struct SettingsDetailPage {
   @Local playContentMode: number = 0;
   /** 播放页封面圆角（vp，0..32）。 */
   @Local coverRadius: number = 8;
+  /** 播放失败回退策略：0 播放优先 / 1 音质优先（用户 2026-12-02 从歌曲菜单挪到这里）。 */
+  @Local fallbackStrategy: number = 0;
   /** 桌面歌词（系统 AVSession 悬浮窗歌词）开关，默认关（见 MusicStoreService.getDesktopLyric）。 */
   @Local desktopLyric: boolean = false;
   /** 车载蓝牙歌词：推送当前句到蓝牙车机/音箱。 */
@@ -518,6 +520,7 @@ export struct SettingsDetailPage {
     this.showMiniLyric = MusicStoreService.getInstance().getShowMiniLyric();
     this.playContentMode = MusicStoreService.getInstance().getPlayContentMode();
     this.coverRadius = MusicStoreService.getInstance().getCoverRadius();
+    this.fallbackStrategy = MusicStoreService.getInstance().getFallbackStrategy();
     this.desktopLyric = MusicStoreService.getInstance().getDesktopLyric();
     this.bluetoothLyric = MusicStoreService.getInstance().getBluetoothLyric();
     // 会话是「第一次推歌」时才建的，所以这里主动探一次支持性（否则设置页只能说「未知」）
@@ -2000,16 +2003,28 @@ export struct SettingsDetailPage {
     //   于是"基础选了 128K、拓展开关还开着（=master）"⇒ 实际生效 master，回退链从最高档开始试。
     //   ⇒ 这里合并成**一个**选择器（基础+拓展共 8 档），选中即写 `setNetworkPlayQuality()`：
     //     选标准档会自动关掉拓展、选拓展档会自动打开 —— 生效值永远等于用户看到的那一档。
-    // ⚠️ `@Builder` 体内不能写 `const` 之类的普通语句，取值一律走方法内联调用。
-    this.SubTitle('音质')
-    this.CapsuleSelector(this.allQualityLabels(),
-      this.allQualityValues().indexOf(this.store.getNetworkPlayQuality(wifi)), (index: number) => {
-        const values: string[] = this.allQualityValues();
-        if (index < 0 || index >= values.length) {
+    // ★ 2026-12-02 第二轮（用户："当初分两行是因为单行太挤了，字都变成省略号了，能改成双行吗"）：
+    //   拆回**两行**（基础 4 档 / 拓展 4 档），但语义与上一版一致 —— **两行写的是同一个生效值**：
+    //   · 选基础档 ⇒ `setNetworkPlayQuality(标准档)`，自动关掉拓展；
+    //   · 选拓展档 ⇒ `setNetworkPlayQuality(拓展档)`，自动打开拓展。
+    //   这样既解决了挤压，又不会回到"基础 + 拓展开关 = 两个控件打架"的老坑。
+    this.SubTitle('音质（基础）')
+    this.CapsuleSelector(this.qualityRowLabels[0],
+      this.qualityRowValues[0].indexOf(this.store.getNetworkPlayQuality(wifi)), (index: number) => {
+        if (index < 0) {
           return;
         }
-        this.store.setNetworkPlayQuality(wifi, values[index]);
-        this.logNetworkQuality(wifi, 'combined');
+        this.store.setNetworkPlayQuality(wifi, this.qualityRowValues[0][index]);
+        this.logNetworkQuality(wifi, 'base');
+      })
+    this.SubTitle('音质（拓展）')
+    this.CapsuleSelector(this.qualityRowLabels[1],
+      this.qualityRowValues[1].indexOf(this.store.getNetworkPlayQuality(wifi)), (index: number) => {
+        if (index < 0) {
+          return;
+        }
+        this.store.setNetworkPlayQuality(wifi, this.qualityRowValues[1][index]);
+        this.logNetworkQuality(wifi, 'extended');
       })
     // 旧的「拓展音质 开/关 + 拓展档」两组控件已合并进上面的单一选择器：
     // 选标准档自动关拓展、选拓展档自动开拓展 ⇒ 生效值永远等于用户看到的那一档。
@@ -2145,6 +2160,26 @@ export struct SettingsDetailPage {
               .textAlign(TextAlign.End)
           }
           .width('100%')
+
+          // ★★★ 2026-12-02（用户："那个失败回退从歌曲菜单移动到播放设置页"）：
+          //   两档策略与原来菜单里的一致：
+          //   · 播放优先：同一音源先把音质降到底（flac→320k→128k），再换平台、最后换脚本；
+          //   · 音质优先：先用当前音质把所有平台试一遍，再降一档重复。
+          this.SubTitle('播放失败回退')
+          this.CapsuleSelector(['播放优先', '音质优先'], this.fallbackStrategy,
+            (index: number) => {
+              this.fallbackStrategy = index;
+              MusicStoreService.getInstance().setFallbackStrategy(index);
+              this.toast(index === 1 ? '已设为音质优先：先试遍所有平台再降音质'
+                : '已设为播放优先：先降音质再换平台/音源');
+            })
+          Text(this.fallbackStrategy === 1
+            ? '当前音质把所有平台试一遍，全都不行再降一档继续'
+            : '同一平台先把音质降到底，再换下一个平台，最后换音源脚本')
+            .fontSize(12)
+            .fontColor($r('sys.color.font_tertiary'))
+            .width('100%')
+            .padding({ top: 2, bottom: 6 })
 
           // ★★★ 2026-10-18（用户：「现在似乎不能锁屏播放，你在播放设置里加一下，默认开」）：
           //   这一项控制"音频后台长时任务"（息屏/锁屏/切后台是否继续放）。
