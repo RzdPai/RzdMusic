@@ -1984,50 +1984,50 @@ export struct SettingsDetailPage {
       `extended=${this.store.getNetworkExtendedQuality(wifi)} effective=${this.store.getNetworkPlayQuality(wifi)}`);
   }
 
-  /** 基础 + 拓展 合并成一条音质表（顺序 = 由低到高，与回退链同一口径）。 */
-  private allQualityLabels(): string[] {
-    return this.qualityRowLabels[0].concat(this.qualityRowLabels[1]);
-  }
-
-  /** 合并表的 value 列表。 */
-  private allQualityValues(): string[] {
-    return this.qualityRowValues[0].concat(this.qualityRowValues[1]);
-  }
-
   @Builder
   private NetworkQualitySettings(wifi: boolean, title: string) {
     this.SubTitle(title)
-    // ★★★ 2026-12-02（用户："我设置的网络下默认音质是 128k，它却直接从最高开始试"）：
-    //   原来是**两组控件**：基础音质（128K/320K/FLAC/24Bit）+ 拓展音质（开/关 + Hi-Res…母带），
-    //   而生效值取自 `getNetworkPlayQuality()`：**拓展开关一开就取拓展档**，
-    //   于是"基础选了 128K、拓展开关还开着（=master）"⇒ 实际生效 master，回退链从最高档开始试。
-    //   ⇒ 这里合并成**一个**选择器（基础+拓展共 8 档），选中即写 `setNetworkPlayQuality()`：
-    //     选标准档会自动关掉拓展、选拓展档会自动打开 —— 生效值永远等于用户看到的那一档。
-    // ★ 2026-12-02 第二轮（用户："当初分两行是因为单行太挤了，字都变成省略号了，能改成双行吗"）：
-    //   拆回**两行**（基础 4 档 / 拓展 4 档），但语义与上一版一致 —— **两行写的是同一个生效值**：
-    //   · 选基础档 ⇒ `setNetworkPlayQuality(标准档)`，自动关掉拓展；
-    //   · 选拓展档 ⇒ `setNetworkPlayQuality(拓展档)`，自动打开拓展。
-    //   这样既解决了挤压，又不会回到"基础 + 拓展开关 = 两个控件打架"的老坑。
-    this.SubTitle('音质（基础）')
+    // ★★★ 2026-12-02 第三轮（用户定稿）："开启拓展音质时，选择的音质就是拓展音质，
+    //   关闭时就是正常音质。这样直观一点，要不然两个胶囊不直观"。
+    //   ⇒ 回退成三段式，语义就是上面那句：
+    //     · 基础音质：拓展开**关**时生效的档位；
+    //     · 拓展音质：开 / 关；
+    //     · 拓展档位（开关打开时才显示）：拓展开**开**时生效的档位。
+    //   生效值 = `getNetworkPlayQuality()`（开着取拓展档，关着取基础档），下行文字实时展示。
+    this.SubTitle('基础音质')
     this.CapsuleSelector(this.qualityRowLabels[0],
-      this.qualityRowValues[0].indexOf(this.store.getNetworkPlayQuality(wifi)), (index: number) => {
-        if (index < 0) {
-          return;
-        }
-        this.store.setNetworkPlayQuality(wifi, this.qualityRowValues[0][index]);
+      this.qualityRowValues[0].indexOf(this.networkBaseQuality(wifi)), (index: number) => {
+        this.store.setNetworkBaseQuality(wifi, this.qualityRowValues[0][index]);
         this.logNetworkQuality(wifi, 'base');
       })
-    this.SubTitle('音质（拓展）')
-    this.CapsuleSelector(this.qualityRowLabels[1],
-      this.qualityRowValues[1].indexOf(this.store.getNetworkPlayQuality(wifi)), (index: number) => {
-        if (index < 0) {
-          return;
-        }
-        this.store.setNetworkPlayQuality(wifi, this.qualityRowValues[1][index]);
-        this.logNetworkQuality(wifi, 'extended');
+    this.SubTitle('拓展音质')
+    Column() {
+      CapsuleSegmentButtonV2({
+        items: this.networkQualityModeItems,
+        selectedIndex: this.networkExtendedEnabled(wifi) ? 1 : 0,
+        $selectedIndex: (index: number): void => {
+          this.store.setNetworkExtendedEnabled(wifi, index === 1);
+          this.logNetworkQuality(wifi, 'segment-mode');
+        },
+        buttonBackgroundColor: ColorMetrics.resourceColor($r('app.color.capsule_background')),
+        buttonMinHeight: LengthMetrics.vp(40),
+        buttonBorderRadius: LengthMetrics.vp(20),
+        itemMinHeight: LengthMetrics.vp(40),
+        itemBorderRadius: LengthMetrics.vp(20),
+        itemFontColor: ColorMetrics.resourceColor($r('sys.color.font_primary')),
+        itemSelectedFontColor: ColorMetrics.resourceColor($r('sys.color.font_on_primary')),
+        itemSelectedBackgroundColor: ColorMetrics.resourceColor(this.themeState.color)
       })
-    // 旧的「拓展音质 开/关 + 拓展档」两组控件已合并进上面的单一选择器：
-    // 选标准档自动关拓展、选拓展档自动开拓展 ⇒ 生效值永远等于用户看到的那一档。
+    }
+    .width('100%')
+    .padding({ top: 4, bottom: 4 })
+    if (this.networkExtendedEnabled(wifi)) {
+      this.CapsuleSelector(this.qualityRowLabels[1],
+        this.qualityRowValues[1].indexOf(this.networkExtendedQuality(wifi)), (index: number) => {
+          this.store.setNetworkExtendedQuality(wifi, this.qualityRowValues[1][index]);
+          this.logNetworkQuality(wifi, 'extended');
+        })
+    }
     Text('当前生效音质：' + this.networkEffectiveQualityLabel(wifi))
       .fontSize($r('sys.float.Caption_M'))
       .fontColor(this.themeState.color)
@@ -2173,14 +2173,6 @@ export struct SettingsDetailPage {
               this.toast(index === 1 ? '已设为音质优先：先试遍所有平台再降音质'
                 : '已设为播放优先：先降音质再换平台/音源');
             })
-          Text(this.fallbackStrategy === 1
-            ? '当前音质把所有平台试一遍，全都不行再降一档继续'
-            : '同一平台先把音质降到底，再换下一个平台，最后换音源脚本')
-            .fontSize(12)
-            .fontColor($r('sys.color.font_tertiary'))
-            .width('100%')
-            .padding({ top: 2, bottom: 6 })
-
           // ★★★ 2026-10-18（用户：「现在似乎不能锁屏播放，你在播放设置里加一下，默认开」）：
           //   这一项控制"音频后台长时任务"（息屏/锁屏/切后台是否继续放）。
           //   切换后**立刻**通知播放器（`MediaService.applyLockScreenPlay`）：

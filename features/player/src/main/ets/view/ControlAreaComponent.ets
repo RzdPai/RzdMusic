@@ -1316,32 +1316,20 @@ export struct ControlAreaComponent {
         // 一级入口比藏在这里少点两下（用户明确要求）。
       }
 
-      // 评论子页自带标题栏与关闭，不再叠一个「取消」，否则底部被吃掉一大块
-      // 评论 / 搜索歌词子页自带标题栏与返回，不再叠共用按钮栏（否则内容区被压掉一截）
-      if (!this.showMenuComment && !this.showMenuLyric) {
+      // ★ 2026-12-02：一级菜单不再有底部「取消」——关闭改由半模态右上角那颗按钮（`showClose: true`）。
+      //   只有子页需要「返回」（只回菜单主列表、不关弹层，用户 2026-10-31 明确要求）。
+      //   评论 / 搜索歌词子页自带标题栏与返回，不叠这一行。
+      if (this.menuSubPageOpen() && !this.showMenuComment && !this.showMenuLyric) {
         Row({ space: 12 }) {
-          // ★ 子页时才有「返回」：只回歌曲菜单主列表，不关弹层（用户 2026-10-31 明确要求）
-          if (this.menuSubPageOpen()) {
-            Button('返回')
-              .layoutWeight(1)
-              .height(44)
-              .fontSize(15)
-              .borderRadius(10)
-              .backgroundColor($r('app.color.panel_surface'))
-              .fontColor($r('app.color.font_primary'))
-              .onClick(() => {
-                this.backToMenuRoot();
-              })
-          }
-          Button('取消')
+          Button('返回')
             .layoutWeight(1)
             .height(44)
             .fontSize(15)
             .borderRadius(10)
             .backgroundColor($r('app.color.panel_surface'))
-            .fontColor($r('app.color.font_tertiary'))
+            .fontColor($r('app.color.font_primary'))
             .onClick(() => {
-              this.closeMenuSheet();
+              this.backToMenuRoot();
             })
         }
         .width('100%')
@@ -1749,7 +1737,9 @@ export struct ControlAreaComponent {
       //   评论 / 搜索歌词这两个「列表型」子页仍给 LARGE。
       height: this.showMenuComment || this.showMenuLyric ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
       dragBar: true,
-      showClose: false,
+      // ★ 2026-12-02（用户："歌曲菜单一级菜单下放取消按钮改成右上角关闭按钮吧（参考歌曲列表）"）：
+      //   用半模态自带的右上角关闭按钮，替代底部那行「取消」。
+      showClose: true,
       onDisappear: (): void => {
         // 记下关闭动画结束的时刻（重新打开的冷却用），顺手把子页状态清干净
         this.sheetClosedAtMs = Date.now();
