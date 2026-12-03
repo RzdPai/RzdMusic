@@ -25,9 +25,11 @@
  *     getUIContext().getHostContext() 拿到）。
  *  7) 删掉了 listen 的 PlaySession / AudioCache / DownloadManager 依赖（RzdMusic 里没有对应类）。
  *
- * ★★ 2026-12-03 定稿（用户："文件夹时用复制，单文件时用授权" + "复制到公开的 Download 目录"）：
- *   - **文件夹导入 ⇒ 复制到公共 `<Download>/RzdMusic`**（文件管理里可见；该目录不可写时
- *     自动回落应用沙箱 `files/local_music/`），一次导入长期有效、重启不掉；
+ * ★★ 2026-12-03 定稿（用户："文件夹时用复制，单文件时用授权" + "必须放 Download 目录"）：
+ *   - **文件夹导入 ⇒ 复制到官方给应用的 Download 专属目录**：用
+ *     `DocumentSaveOptions.pickerMode = DocumentPickerMode.DOWNLOAD` 调一次 `save()`，
+ *     系统自动创建 `Download/<包名>/` 并把**自带持久化权限**的 URI/路径返回给我们，
+ *     之后 `copyFileSync` 进去即可（重启可读、无需任何权限声明，**不回落沙箱**）；
  *   - **单文件导入 ⇒ 不复制**，只记 Picker 给的原文件 URI（临时授权，重启后需重选一次）；
  *   - 一律**不声明** `ohos.permission.FILE_ACCESS_PERSIST`（受限 ACL，上架被驳）；
  *   - 单文件那批"授权失效"后，重新走一次「导入音乐」选同一个文件即可**重新授权**
@@ -44,7 +46,7 @@
 import { common } from '@kit.AbilityKit';
 import { AppStorageV2 } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
-import { fileIo as fs, fileShare, fileUri, picker, Environment } from '@kit.CoreFileKit';
+import { fileIo as fs, fileShare, fileUri, picker } from '@kit.CoreFileKit';
 import { media } from '@kit.MediaKit';
 import { image } from '@kit.ImageKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -252,8 +254,11 @@ export class LocalMusic {
   private lists: Map<string, string[]> = new Map<string, string[]>();
   private byKey: Map<string, LocalSongEntry> = new Map();
   private byFingerprint: Set<string> = new Set();
-  /** 公共 Download/RzdMusic 目录缓存（空串 = 不可用，已探测过）。 */
-  private publicDirCache: string | undefined = undefined;
+  /**
+   * 应用在公共 Download 下的**专属目录**真实路径（官方 DOWNLOAD 模式保存返回，URI 自带持久化权限）。
+   * 空串 = 还没取到 / 取失败。
+   */
+  private downloadDirCache: string = '';
   private seq: number = 0;
   /** 自动匹配歌词开关（落盘在索引里） */
   private autoMatch: boolean = true;
@@ -764,8 +769,13 @@ export class LocalMusic {
     if (uris.length === 0) {
       return emptyResult('无法读取该文件夹，请改用「导入音乐」选文件');
     }
-    // ★ 2026-12-03（用户："文件夹时用复制，单文件时用授权"）：
-    //   文件夹导入是"一次选一堆"，靠临时授权重启后必然失效 ⇒ 复制进沙箱（长期有效）。
+    // ★ 2026-12-03（用户："文件夹时用复制" + "必须放 Download 目录"）：
+    //   文件夹导入 ⇒ 复制到**官方给应用的 Download 专属目录**（持久化权限、重启可读）。
+    //   拿不到目录就直接报错，**不回落沙箱**（用户明确要求）。
+    const dir: string = await this.ensureDownloadDir(context);
+    if (dir.length === 0) {
+      return emptyResult('无法获取下载目录，导入失败');
+    }
     return await this.importUris(uris, true);
   }
 
@@ -850,32 +860,21 @@ export class LocalMusic {
    */
   private copyIntoLibrary(uri: string, key: string, ext: string): string {
     const name: string = key + (ext.length > 0 ? ext : '.mp3');
+    const dir: string = this.downloadDirCache;
+    if (dir.length === 0) {
+      appendPlayLog('[本地音乐] copy skipped: no download dir');
+      return '';
+    }
+    const target: string = `${dir}/${name}`;
     let src: fs.File | null = null;
     try {
       src = fs.openSync(uri, fs.OpenMode.READ_ONLY);
-      // ★★★ 2026-12-03（用户："复制到公开的 Download 目录，而且应用对这个目录是有完全的访问权限的"）：
-      //   优先复制到**公共 Download/RzdMusic**（用户在 文件管理 里能看到、能自己拿走），
-      //   只有该目录不可写（老系统/权限受限）时才回落到应用沙箱 `files/local_music/`。
-      //   两条路都写绝对路径进 `srcPath`，播放侧不区分来源。
-      const publicDir: string = this.publicMusicDir();
-      if (publicDir.length > 0) {
-        const publicPath: string = `${publicDir}/${name}`;
-        try {
-          fs.copyFileSync(src.fd, publicPath);
-          if (fs.accessSync(publicPath)) {
-            appendPlayLog('[本地音乐] copied to Download ' + name);
-            return publicPath;
-          }
-        } catch (pe) {
-          appendPlayLog('[本地音乐] Download not writable, use sandbox: ' +
-            (pe as Error).message.substring(0, 60));
-        }
-      }
-      const target: string = `${this.dir}/${name}`;
       fs.copyFileSync(src.fd, target);
       if (fs.accessSync(target)) {
+        appendPlayLog('[本地音乐] copied to Download ' + name);
         return target;
       }
+      appendPlayLog('[本地音乐] copy verify failed ' + name);
       return '';
     } catch (e) {
       appendPlayLog('[本地音乐] copy failed ' + (e as Error).message.substring(0, 80));
@@ -886,33 +885,43 @@ export class LocalMusic {
   }
 
   /**
-   * 公共下载目录下的音乐子目录（`<Download>/RzdMusic`），不可用时返回空串。
-   * 目录不存在时尝试创建一次；创建/探测失败都返回空串（调用方回落沙箱）。
+   * 取**应用在公共 Download 目录下的专属文件夹**（官方机制，URI 自带持久化权限）。
+   *
+   * ★★★ 2026-12-03（用户："必须放 Download 目录，官方会自动在 Download 目录下创建这个应用的专属文件夹"）：
+   *   官方 FAQ 原文：**"使用 DOWNLOAD 模式保存的文件，其 URI 已具备持久化权限，应用可以通过系统
+   *   预定义的用户文件目录直接使用 @ohos.file.fs 的能力进行访问。注意该方式应用只能访问到
+   *   Download 目录下自己包名下的文件或文件夹。"**
+   *   ⇒ `DocumentSaveOptions.pickerMode = DocumentPickerMode.DOWNLOAD` + `save()`，
+   *     返回的就是 `Download/<包名>/` 专属目录（官方"设置铃声"示例同样把返回值当目录拼接），
+   *     之后 `copyFileSync` 进去即可；重启照样能读写，**不需要任何权限声明**。
+   * @returns 专属目录真实路径；拿不到返回空串（调用方报错，**不回落沙箱**）
    */
-  private publicMusicDir(): string {
-    if (this.publicDirCache !== undefined) {
-      return this.publicDirCache;
+  private async ensureDownloadDir(context: common.UIAbilityContext): Promise<string> {
+    if (this.downloadDirCache.length > 0) {
+      return this.downloadDirCache;
     }
-    let dir: string = '';
     try {
-      const base: string = Environment.getUserDownloadDir();
-      if (base.length > 0) {
-        const sub: string = `${base}/RzdMusic`;
-        try {
-          if (!fs.accessSync(sub)) {
-            fs.mkdirSync(sub);
-          }
-        } catch (_me) {
-          // 已经存在时 mkdir 会抛：忽略
-        }
-        dir = fs.accessSync(sub) ? sub : '';
+      const options: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
+      options.pickerMode = picker.DocumentPickerMode.DOWNLOAD;
+      const pickerInst: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
+      const uris: string[] = await pickerInst.save(options);
+      if (uris.length === 0) {
+        appendPlayLog('[本地音乐] download dir: save returned 0 uri');
+        return '';
       }
+      const fu: fileUri.FileUri = new fileUri.FileUri(uris[0]);
+      const path: string = fu.path;
+      if (path.length === 0) {
+        appendPlayLog('[本地音乐] download dir: empty path ' + uris[0].substring(0, 80));
+        return '';
+      }
+      this.downloadDirCache = path;
+      appendPlayLog('[本地音乐] download dir=' + path);
+      return path;
     } catch (e) {
-      appendPlayLog('[本地音乐] Download dir unavailable: ' + (e as Error).message.substring(0, 60));
-      dir = '';
+      appendPlayLog('[本地音乐] download dir failed: ' + JSON.stringify(e).substring(0, 120));
+      return '';
     }
-    this.publicDirCache = dir;
-    return dir;
   }
 
   /**
