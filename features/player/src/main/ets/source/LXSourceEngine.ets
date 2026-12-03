@@ -161,6 +161,8 @@ export struct LXSourceEngine {
   /** 本次会话要注入的载荷：注入后【不清空】，任何一次 onPageEnd 都能重放。 */
   private currentInitJson: string = '';
   private currentScriptId: string = '';
+  /** 正在补救注入的源 id（防 onPageEnd 反复触发时打转）。 */
+  private pendingReinject: string = '';
   /** 页面代际：每次 onPageEnd 递增，注入时带给桥，用于区分重复注入与刷新后的新注入。 */
   private pageGen: number = 0;
   /** 注入后未就绪的自动重试次数（成功后归零）。 */
@@ -311,6 +313,17 @@ export struct LXSourceEngine {
       if (!this.webMounted) {
         this.webMounted = true;
         LXSourceEngine.appendLog('引擎 按需拉起 WebView（QuickJS 没接住）');
+        // ★★★ 2026-12-04（用户反馈"新版本用不了了"，真机日志：
+        //   `引擎 按需拉起 WebView` → `控制器已绑定，待注入=0B` → `onPageEnd 待注入=0B`
+        //   → 之后每次请求都是 `engine not ready`）：
+        //   启动时走的是"QuickJS 接管"分支，`initScript()` 在 skipWeb 处**提前 return**，
+        //   根本没写 `currentScriptId/currentInitJson` ⇒ 后来拉起的 WebView **没有脚本可注入**，
+        //   引擎永远是"未就绪"，QuickJS 一旦失败就全线不可用。
+        //   ⇒ 拉起后立刻按 active 源重新加载一次（此时 `webMounted=true`，initScript 不会再 skip）。
+        const activeId: string = this.lxActiveSource.length > 0 ? this.lxActiveSource : this.currentScriptId;
+        if (activeId.length > 0) {
+          void this.loadSourceById(activeId);
+        }
       }
     };
     lxEngineSendRequest = (key: string, data: LXSourceRequestData): void => {
@@ -407,7 +420,9 @@ export struct LXSourceEngine {
     //   歌词(lyric)/封面(pic) 还走 `getLXLyric`/`getLXPic`，它们仍以 `lxEngineIsReady` 为闸门
     //   —— 不挂 WebView 就会静默丢歌词/封面。等这些也搬到 QuickJS 再放宽。
     const onlyMusicUrl: boolean = this.scriptOnlyMusicUrl(apiInfo);
-    const skipWeb: boolean = onlyMusicUrl && (mode === 'quickjs' ||
+    // ★ 2026-12-04：`webMounted` 已经为 true（按需拉起/用户切到 ArkWeb）时**必须注入**，
+    //   否则这条"兜底腿"拉起来也是空的（见 aboutToAppear 里 ensureWebView 的注释）。
+    const skipWeb: boolean = !this.webMounted && onlyMusicUrl && (mode === 'quickjs' ||
       (mode === 'auto' && persisted !== false && canQuick));
     if (!skipWeb && !this.webMounted) {
       this.webMounted = true;
@@ -1266,6 +1281,13 @@ appendPlayLog(msg);
           this.injectScript(this.currentInitJson);
         } else {
           LXSourceEngine.appendLog('引擎 onPageEnd 但无待注入载荷（尚未选源或脚本为空）');
+          // ★ 2026-12-04：兜底再补一次 —— WebView 页面已经就绪但手里没有脚本时，
+          //   按 active 源重新读一遍并注入，避免"页面在、引擎永远未就绪"的死状态。
+          const activeId: string = this.lxActiveSource.length > 0 ? this.lxActiveSource : this.currentScriptId;
+          if (activeId.length > 0 && this.pendingReinject !== activeId) {
+            this.pendingReinject = activeId;
+            void this.loadSourceById(activeId);
+          }
         }
       })
       .onErrorReceive((event: OnErrorReceiveEvent): void => {
