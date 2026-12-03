@@ -25,8 +25,9 @@
  *     getUIContext().getHostContext() 拿到）。
  *  7) 删掉了 listen 的 PlaySession / AudioCache / DownloadManager 依赖（RzdMusic 里没有对应类）。
  *
- * ★★ 2026-12-03 定稿（用户："文件夹时用复制，单文件时用授权"）：
- *   - **文件夹导入 ⇒ 复制进沙箱**（一次导入长期有效，重启不掉）；
+ * ★★ 2026-12-03 定稿（用户："文件夹时用复制，单文件时用授权" + "复制到公开的 Download 目录"）：
+ *   - **文件夹导入 ⇒ 复制到公共 `<Download>/RzdMusic`**（文件管理里可见；该目录不可写时
+ *     自动回落应用沙箱 `files/local_music/`），一次导入长期有效、重启不掉；
  *   - **单文件导入 ⇒ 不复制**，只记 Picker 给的原文件 URI（临时授权，重启后需重选一次）；
  *   - 一律**不声明** `ohos.permission.FILE_ACCESS_PERSIST`（受限 ACL，上架被驳）；
  *   - 单文件那批"授权失效"后，重新走一次「导入音乐」选同一个文件即可**重新授权**
@@ -43,7 +44,7 @@
 import { common } from '@kit.AbilityKit';
 import { AppStorageV2 } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
-import { fileIo as fs, fileShare, fileUri, picker } from '@kit.CoreFileKit';
+import { fileIo as fs, fileShare, fileUri, picker, Environment } from '@kit.CoreFileKit';
 import { media } from '@kit.MediaKit';
 import { image } from '@kit.ImageKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -144,7 +145,8 @@ export interface LocalSongEntry {
    * ★★★ 2026-11-19（用户：「本地歌曲导入会**复制一份**，占两份空间」）：
    * **原文件的路径或 URI**（Picker 给的 `file://docs/...` 或绝对路径）。
    *
-   * 文件夹导入：`srcPath` = 沙箱副本绝对路径，`file` = 副本文件名（长期有效）；
+   * 文件夹导入：`srcPath` = 副本**绝对路径**（`Download/RzdMusic/<key><ext>` 或沙箱回退），
+   *            `file` 留空（长期有效）；
    * 单文件导入：`srcPath` = 原文件 URI，`file` 空（临时授权）。
    * `getPlayPath()` 优先 `srcPath`（并验"真能打开"），为空才退回 `${dir}/${file}`。
    */
@@ -250,6 +252,8 @@ export class LocalMusic {
   private lists: Map<string, string[]> = new Map<string, string[]>();
   private byKey: Map<string, LocalSongEntry> = new Map();
   private byFingerprint: Set<string> = new Set();
+  /** 公共 Download/RzdMusic 目录缓存（空串 = 不可用，已探测过）。 */
+  private publicDirCache: string | undefined = undefined;
   private seq: number = 0;
   /** 自动匹配歌词开关（落盘在索引里） */
   private autoMatch: boolean = true;
@@ -846,18 +850,69 @@ export class LocalMusic {
    */
   private copyIntoLibrary(uri: string, key: string, ext: string): string {
     const name: string = key + (ext.length > 0 ? ext : '.mp3');
-    const target: string = `${this.dir}/${name}`;
     let src: fs.File | null = null;
     try {
       src = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+      // ★★★ 2026-12-03（用户："复制到公开的 Download 目录，而且应用对这个目录是有完全的访问权限的"）：
+      //   优先复制到**公共 Download/RzdMusic**（用户在 文件管理 里能看到、能自己拿走），
+      //   只有该目录不可写（老系统/权限受限）时才回落到应用沙箱 `files/local_music/`。
+      //   两条路都写绝对路径进 `srcPath`，播放侧不区分来源。
+      const publicDir: string = this.publicMusicDir();
+      if (publicDir.length > 0) {
+        const publicPath: string = `${publicDir}/${name}`;
+        try {
+          fs.copyFileSync(src.fd, publicPath);
+          if (fs.accessSync(publicPath)) {
+            appendPlayLog('[本地音乐] copied to Download ' + name);
+            return publicPath;
+          }
+        } catch (pe) {
+          appendPlayLog('[本地音乐] Download not writable, use sandbox: ' +
+            (pe as Error).message.substring(0, 60));
+        }
+      }
+      const target: string = `${this.dir}/${name}`;
       fs.copyFileSync(src.fd, target);
-      return fs.accessSync(target) ? name : '';
+      if (fs.accessSync(target)) {
+        return target;
+      }
+      return '';
     } catch (e) {
       appendPlayLog('[本地音乐] copy failed ' + (e as Error).message.substring(0, 80));
       return '';
     } finally {
       closeQuietly(src);
     }
+  }
+
+  /**
+   * 公共下载目录下的音乐子目录（`<Download>/RzdMusic`），不可用时返回空串。
+   * 目录不存在时尝试创建一次；创建/探测失败都返回空串（调用方回落沙箱）。
+   */
+  private publicMusicDir(): string {
+    if (this.publicDirCache !== undefined) {
+      return this.publicDirCache;
+    }
+    let dir: string = '';
+    try {
+      const base: string = Environment.getUserDownloadDir();
+      if (base.length > 0) {
+        const sub: string = `${base}/RzdMusic`;
+        try {
+          if (!fs.accessSync(sub)) {
+            fs.mkdirSync(sub);
+          }
+        } catch (_me) {
+          // 已经存在时 mkdir 会抛：忽略
+        }
+        dir = fs.accessSync(sub) ? sub : '';
+      }
+    } catch (e) {
+      appendPlayLog('[本地音乐] Download dir unavailable: ' + (e as Error).message.substring(0, 60));
+      dir = '';
+    }
+    this.publicDirCache = dir;
+    return dir;
   }
 
   /**
@@ -928,10 +983,10 @@ export class LocalMusic {
             if (old.file.length === 0) {
               const upgraded: string = this.copyIntoLibrary(uri, old.key, ext);
               if (upgraded.length > 0) {
-                old.file = upgraded;
-                old.srcPath = `${this.dir}/${upgraded}`;
+                old.file = '';
+                old.srcPath = upgraded;
                 refreshed = true;
-                appendPlayLog('[本地音乐] upgraded to sandbox copy ' + label);
+                appendPlayLog('[本地音乐] upgraded to copy ' + label);
               }
             }
           } else if (old.srcPath !== uri) {
@@ -952,12 +1007,13 @@ export class LocalMusic {
       //   · 文件夹导入 ⇒ **复制进沙箱**（一次导入长期有效，重启不掉）；
       //   · 单文件导入 ⇒ **不复制**，只记 Picker 的 URI，靠临时授权播（重启后需重选一次）。
       //   封面两种情况都抽成 `covers/<key>.jpg`（几十 KB，列表/背景都要用）。
-      let copyName: string = '';
+      // `copyIntoLibrary()` 返回的是**复制后的绝对路径**（Download/RzdMusic 或沙箱副本）
+      let copiedPath: string = '';
       let srcPath: string = uri;
       if (copyInto) {
-        copyName = this.copyIntoLibrary(uri, key, ext);
-        if (copyName.length > 0) {
-          srcPath = `${this.dir}/${copyName}`;
+        copiedPath = this.copyIntoLibrary(uri, key, ext);
+        if (copiedPath.length > 0) {
+          srcPath = copiedPath;
         }
       }
       closeQuietly(src);
@@ -995,8 +1051,9 @@ export class LocalMusic {
       }
       const entry: LocalSongEntry = {
         key: key,
-        // 文件夹导入 = 沙箱副本名；单文件导入 = 空（只记 srcPath）
-        file: copyName,
+        // 文件夹导入：副本是**绝对路径**（Download 或沙箱），由 srcPath 承载，`file` 留空；
+        // 单文件导入：`file` 同样留空（只记 srcPath = 原文件 URI）
+        file: '',
         srcPath: srcPath,
         cover: meta.coverFile,
         lrc: lrc,
