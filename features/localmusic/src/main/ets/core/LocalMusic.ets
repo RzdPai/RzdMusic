@@ -25,12 +25,12 @@
  *     getUIContext().getHostContext() 拿到）。
  *  7) 删掉了 listen 的 PlaySession / AudioCache / DownloadManager 依赖（RzdMusic 里没有对应类）。
  *
- * ★★ 2026-12-02 定稿（用户："关键就是不要复制就两份，临时就临时吧"）：
- *   **不复制音频**，只记 Picker 给的原文件 URI（临时授权），播放时直接读原文件。
- *   - 不声明 `ohos.permission.FILE_ACCESS_PERSIST`（受限 ACL，上架被驳）；
- *   - 临时授权在应用被回收 / 设备重启后会失效 ⇒ 那几首歌表现为"授权已失效"，
- *     用户重新走一次「导入音乐」选同一个文件即可**重新授权**（命中指纹会刷新 srcPath，
- *     不会产生第二份条目、也不会占两份空间）；
+ * ★★ 2026-12-03 定稿（用户："文件夹时用复制，单文件时用授权"）：
+ *   - **文件夹导入 ⇒ 复制进沙箱**（一次导入长期有效，重启不掉）；
+ *   - **单文件导入 ⇒ 不复制**，只记 Picker 给的原文件 URI（临时授权，重启后需重选一次）；
+ *   - 一律**不声明** `ohos.permission.FILE_ACCESS_PERSIST`（受限 ACL，上架被驳）；
+ *   - 单文件那批"授权失效"后，重新走一次「导入音乐」选同一个文件即可**重新授权**
+ *     （命中指纹只刷新 srcPath，不会产生第二份条目）；
  *
  * 落盘布局（与 listen 完全一致）：
  *   files/local_music/index.json                  { version, songs, lists, autoMatchLyric }
@@ -144,8 +144,9 @@ export interface LocalSongEntry {
    * ★★★ 2026-11-19（用户：「本地歌曲导入会**复制一份**，占两份空间」）：
    * **原文件的路径或 URI**（Picker 给的 `file://docs/...` 或绝对路径）。
    *
-   * 新导入**只记原文件 URI**（不复制、不占第二份空间）；`file` 只在历史数据里非空。
-   * `getPlayPath()` 优先 `srcPath`（并验可达性），为空才退回 `${dir}/${file}`。
+   * 文件夹导入：`srcPath` = 沙箱副本绝对路径，`file` = 副本文件名（长期有效）；
+   * 单文件导入：`srcPath` = 原文件 URI，`file` 空（临时授权）。
+   * `getPlayPath()` 优先 `srcPath`（并验"真能打开"），为空才退回 `${dir}/${file}`。
    */
   srcPath: string;
   /** 封面文件名（covers/ 下），没有内嵌封面时为空串 */
@@ -759,7 +760,9 @@ export class LocalMusic {
     if (uris.length === 0) {
       return emptyResult('无法读取该文件夹，请改用「导入音乐」选文件');
     }
-    return await this.importUris(uris);
+    // ★ 2026-12-03（用户："文件夹时用复制，单文件时用授权"）：
+    //   文件夹导入是"一次选一堆"，靠临时授权重启后必然失效 ⇒ 复制进沙箱（长期有效）。
+    return await this.importUris(uris, true);
   }
 
   /**
@@ -768,7 +771,13 @@ export class LocalMusic {
    * 逐个串行处理（拷贝是同步的，中间要让出事件循环，否则大库导入会把界面卡住），
    * 每个文件的进度写进 LocalMusicImportState.progress，界面据此显示「正在导入 x/y」。
    */
-  async importUris(uris: string[]): Promise<ImportResult> {
+  /**
+   * 导入一批 Picker 选中的音频文件
+   * @param uris Picker 返回的 URI/路径
+   * @param copyInto true = **复制进沙箱**（文件夹导入用：一次导入长期有效）；
+   *                 false = **不复制**，只记原文件 URI（单文件导入用：临时授权，重启后需重选）
+   */
+  async importUris(uris: string[], copyInto?: boolean): Promise<ImportResult> {
     const result: ImportResult = emptyResult('');
     if (!this.ready || uris.length === 0) {
       return result;
@@ -794,7 +803,7 @@ export class LocalMusic {
         const uri: string = candidates[i];
         const label: string = fileNameOf(uri);
         state.progress = `${i + 1}/${total} ${label}`;
-        const outcome: string = await this.importOne(uri, label);
+        const outcome: string = await this.importOne(uri, label, copyInto === true);
         if (outcome === 'added') {
           result.added++;
         } else if (outcome === 'skipped') {
@@ -828,7 +837,36 @@ export class LocalMusic {
   }
 
   /** @returns added / skipped / unsupported / failed */
-  private async importOne(uri: string, label: string): Promise<string> {
+  /**
+   * 把 Picker 选中的音频**复制进沙箱**（文件夹导入用）。
+   * @param uri 源 URI/路径
+   * @param key 目标文件名前缀（歌曲 key）
+   * @param ext 扩展名（含点；空则用 .mp3）
+   * @returns 沙箱内的文件名（`<key><ext>`）；复制失败返回空串
+   */
+  private copyIntoLibrary(uri: string, key: string, ext: string): string {
+    const name: string = key + (ext.length > 0 ? ext : '.mp3');
+    const target: string = `${this.dir}/${name}`;
+    let src: fs.File | null = null;
+    try {
+      src = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+      fs.copyFileSync(src.fd, target);
+      return fs.accessSync(target) ? name : '';
+    } catch (e) {
+      appendPlayLog('[本地音乐] copy failed ' + (e as Error).message.substring(0, 80));
+      return '';
+    } finally {
+      closeQuietly(src);
+    }
+  }
+
+  /**
+   * 导入单个音频。
+   * @param uri Picker 给的 URI/路径
+   * @param label 文件名（日志/标题用）
+   * @param copyInto true = 复制进沙箱（文件夹导入）；false = 只记 URI（单文件导入）
+   */
+  private async importOne(uri: string, label: string, copyInto: boolean): Promise<string> {
     let ext: string = extOf(label);
     const supportedByExt: boolean = isSupportedAudioFile(label);
     if (!supportedByExt && !isUnsupportedAudioFile(label)) {
@@ -876,32 +914,52 @@ export class LocalMusic {
       }
       const fingerprint: string = `${size}_${label.toLowerCase()}`;
       if (this.byFingerprint.has(fingerprint)) {
-        // ★★★ 2026-12-02（不复制之后，临时授权会随重启失效）：
-        //   用户重新选同一个文件时**刷新已存在条目的 srcPath**（等于重新授权），
-        //   既不产生第二份，也不会因为旧 URI 失效而永远播不了。
+        // 已导入过：
+        // · 单文件模式（不复制）⇒ 把 srcPath 刷新成这次的 URI（= 重新授权，不产生第二份）；
+        // · 文件夹模式（复制）⇒ 若已有沙箱副本就什么都不用做；只有老数据（srcPath 指向原文件、
+        //   `file` 为空）才补一次复制，把它升级成"长期有效"。
         let refreshed: boolean = false;
         for (let i: number = 0; i < this.songs.length; i++) {
-          if (this.songs[i].fingerprint === fingerprint && this.songs[i].srcPath !== uri) {
-            this.songs[i].srcPath = uri;
-            this.songs[i].file = '';
-            refreshed = true;
-            break;
+          const old: LocalSongEntry = this.songs[i];
+          if (old.fingerprint !== fingerprint) {
+            continue;
           }
+          if (copyInto) {
+            if (old.file.length === 0) {
+              const upgraded: string = this.copyIntoLibrary(uri, old.key, ext);
+              if (upgraded.length > 0) {
+                old.file = upgraded;
+                old.srcPath = `${this.dir}/${upgraded}`;
+                refreshed = true;
+                appendPlayLog('[本地音乐] upgraded to sandbox copy ' + label);
+              }
+            }
+          } else if (old.srcPath !== uri) {
+            old.srcPath = uri;
+            old.file = '';
+            refreshed = true;
+            appendPlayLog('[本地音乐] re-auth existing ' + label);
+          }
+          break;
         }
         if (refreshed) {
           this.persist();
-          appendPlayLog('[本地音乐] re-auth existing ' + label);
         }
         return 'skipped';
       }
       const key: string = this.nextKey();
-      // ★★★ 2026-12-02（用户定稿）："关键就是不要复制就两份，临时就临时吧"
-      //   ⇒ **不复制音频**，`srcPath` 直接记 Picker 给的原文件 URI，靠它的**临时授权**播。
-      //   代价：应用被系统回收/设备重启后临时授权失效，该歌会"文件不存在"——
-      //   届时界面提示用户重新走一次「导入音乐」，把同一个文件再选一次即可恢复
-      //   （`importOne` 命中同名同大小指纹时会**刷新已存在条目的 srcPath**，不会产生第二份）。
-      //   封面仍抽成 `covers/<key>.jpg`（几十 KB，列表/背景都要用，复制是划算的）。
-      const srcPath: string = uri;
+      // ★★★ 2026-12-03（用户定稿）："文件夹时用复制，单文件时用授权"
+      //   · 文件夹导入 ⇒ **复制进沙箱**（一次导入长期有效，重启不掉）；
+      //   · 单文件导入 ⇒ **不复制**，只记 Picker 的 URI，靠临时授权播（重启后需重选一次）。
+      //   封面两种情况都抽成 `covers/<key>.jpg`（几十 KB，列表/背景都要用）。
+      let copyName: string = '';
+      let srcPath: string = uri;
+      if (copyInto) {
+        copyName = this.copyIntoLibrary(uri, key, ext);
+        if (copyName.length > 0) {
+          srcPath = `${this.dir}/${copyName}`;
+        }
+      }
       closeQuietly(src);
       src = null;
 
@@ -937,8 +995,8 @@ export class LocalMusic {
       }
       const entry: LocalSongEntry = {
         key: key,
-        // 不复制 ⇒ 音频永远不落沙箱（`file` 只在历史数据里非空）
-        file: '',
+        // 文件夹导入 = 沙箱副本名；单文件导入 = 空（只记 srcPath）
+        file: copyName,
         srcPath: srcPath,
         cover: meta.coverFile,
         lrc: lrc,
