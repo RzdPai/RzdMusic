@@ -1401,6 +1401,8 @@ export class MediaService {
   private lastKernelDur: number = 0;
   /** 本次内核播放是否真的出过声（pos > 0），避免"刚 create 还没起播"时误判结束。 */
   private kernelSawPlay: boolean = false;
+  /** 上一个 tick 的位置（判"播完回绕到 0"用）。 */
+  private prevKernelPos: number = 0;
   /**
    * ★ 2026-11-03：**内核引擎是否持有"出声权"**（`stateCall` 用它决定要不要理 AVPlayer 的事件）。
    *
@@ -1525,10 +1527,17 @@ export class MediaService {
         }
         const eof: boolean = engine.isEnded !== undefined && engine.isEnded();
         const nearEnd: boolean = this.lastKernelDur > 0 && pos >= this.lastKernelDur - 300;
-        if (this.kernelSawPlay && (eof || nearEnd)) {
+        // ★ 2026-12-04 第三轮（真机：seek 到 237521/239857 后 progress 直接掉回 0）：
+        //   mpv 播完后可能**保留文件并回到 0**（不报 eof-reached、也不 idle）⇒ 上面两条都判不到。
+        //   再加一条"回绕判据"：上一 tick 已在末尾附近（距时长 ≤1s），这一 tick 位置掉回开头（<1s）。
+        const wrapped: boolean = this.kernelSawPlay && this.lastKernelDur > 0 &&
+          this.prevKernelPos >= this.lastKernelDur - 1000 && pos < 1000;
+        this.prevKernelPos = pos;
+        if (this.kernelSawPlay && (eof || nearEnd || wrapped)) {
           this.kernelCompletedOnce = true;
           this.appendPlayLog('[播放] kernel eof pos=' + pos + ' dur=' + dur +
-            ' last=' + this.lastKernelDur + ' eof=' + (eof ? 1 : 0) + ' -> next');
+            ' last=' + this.lastKernelDur + ' eof=' + (eof ? 1 : 0) +
+            ' wrap=' + (wrapped ? 1 : 0) + ' -> next');
           this.stopKernelPolling();
           this.releaseKernel();
           this.playNextAuto(false);
@@ -1579,6 +1588,7 @@ export class MediaService {
     this.kernelCompletedOnce = false;
     this.lastKernelDur = 0;
     this.kernelSawPlay = false;
+    this.prevKernelPos = 0;
     const playedGen: number = this.consumePlayIntent();
     appendPlayLog('[播放] soda -> ' + kernelName(engine.kind()) + ' gen=' + playedGen);
     engine.create({
