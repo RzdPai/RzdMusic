@@ -81,6 +81,8 @@ export struct ControlAreaComponent {
   // RzdScrubberV20: preview ownership is independent of the rail's pressed animation.
   @Local scrubberPreviewActive: boolean = false;
   private scrubberEditing: boolean = false;
+  /** 本次指针交互是否真从 Begin/Moving 开始（过滤程序改写 value 导致的 End 事件）。 */
+  private scrubberDragActive: boolean = false;
   private scrubberSeekPending: boolean = false;
   private scrubberSeekTarget: number = 0;
   private scrubberSeekSequence: number = 0;
@@ -125,6 +127,7 @@ export struct ControlAreaComponent {
   @Monitor('playerViewModel.appState.selectIndex', 'playerViewModel.appState.progressMax',
     'playerViewModel.appState.seekResetRevision')
   onScrubberTrackChanged(): void {
+    this.scrubberDragActive = false;
     if (this.scrubberPreviewActive) {
       this.scrubberEditing = false;
       this.scrubberSeekPending = false;
@@ -139,6 +142,19 @@ export struct ControlAreaComponent {
     this.scrubberEditing = mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving;
     const modeName: string = mode === SliderChangeMode.Begin ? 'Begin' :
       mode === SliderChangeMode.Moving ? 'Moving' : mode === SliderChangeMode.End ? 'End' : 'Click';
+    if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving) {
+      this.scrubberDragActive = true;
+    }
+    // 2026-12-04：切歌时 Slider 的 max/value 被程序改写会补发一个 End 事件；
+    // 只要不是从 Begin/Moving 开始的真实拖动，End 一律不当成用户 seek
+    // （真机症状：新歌一开播就被 seek 到末尾，看起来"下一首一直不开始"）。
+    if (mode === SliderChangeMode.End && !this.scrubberDragActive) {
+      this.logScrubberV20(modeName, value, 'ignored-programmatic-end');
+      return;
+    }
+    if (mode === SliderChangeMode.End) {
+      this.scrubberDragActive = false;
+    }
     if (mode === SliderChangeMode.End || mode === SliderChangeMode.Begin || mode === SliderChangeMode.Click) {
       this.scrubberSeekTarget = value;
       this.scrubberSeekPending = true;

@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.rzdpai.music",
     "vendor": "rzdpai",
-    "versionCode": 2010700,
-    "versionName": "2.1.7",
+    "versionCode": 2010800,
+    "versionName": "2.1.8",
     "icon": "$media:layered_image",
     "label": "$string:app_name",
     "cloudFileSyncEnabled": true,
