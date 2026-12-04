@@ -1397,6 +1397,10 @@ export class MediaService {
   private kernelActive: boolean = false;
   /** 内核这次播放是否已判定结束（防轮询重复触发切歌）。 */
   private kernelCompletedOnce: boolean = false;
+  /** 本次内核播放见过的最长时长（mpv 播完会把 duration 归零，靠它判"到末尾"）。 */
+  private lastKernelDur: number = 0;
+  /** 本次内核播放是否真的出过声（pos > 0），避免"刚 create 还没起播"时误判结束。 */
+  private kernelSawPlay: boolean = false;
   /**
    * ★ 2026-11-03：**内核引擎是否持有"出声权"**（`stateCall` 用它决定要不要理 AVPlayer 的事件）。
    *
@@ -1505,14 +1509,26 @@ export class MediaService {
       const engine: AudioKernel = this.kernelEngine;
       const pos: number = engine.position();
       const dur: number = engine.duration();
-      // 2026-12-04（用户：歌曲播放完不会下一首）：onCompleted 从来没被触发过（见 armKernel/startKernelPlayback 注释）
-      // 在线音频统一走 mpv 后必须自己判结束：eof-reached 或到达末尾（留 300ms）且处于播放中。
-      if (dur > 0 && !this.kernelCompletedOnce && this.getAppState().isPlay) {
-        const nearEnd: boolean = pos >= dur - 300;
+      // 2026-12-04（用户：歌曲播放完不会下一首）：onCompleted 从来没被触发过。
+      // 在线音频统一走 mpv 后必须自己判结束。
+      // ⚠️ 第二轮真机验证：**只看 `dur > 0` 判不出来** —— mpv 播到文件尾会先 idle，
+      //   `duration()` 直接变 0（日志：seek 到 237521/239857 后 progress 掉回 0），
+      //   于是 `dur > 0` 这个前置条件把结束判据整个挡住了。
+      //   ⇒ 记住"这次播放见过的最大时长"，并允许用 `eof-reached`/`idle-active` 直接判结束；
+      //     再用 `kernelSawPlay`（出现过 pos > 0）避免"刚 create、还没起播"时误判。
+      if (!this.kernelCompletedOnce && this.getAppState().isPlay) {
+        if (dur > 0) {
+          this.lastKernelDur = dur;
+        }
+        if (pos > 0) {
+          this.kernelSawPlay = true;
+        }
         const eof: boolean = engine.isEnded !== undefined && engine.isEnded();
-        if (eof || nearEnd) {
+        const nearEnd: boolean = this.lastKernelDur > 0 && pos >= this.lastKernelDur - 300;
+        if (this.kernelSawPlay && (eof || nearEnd)) {
           this.kernelCompletedOnce = true;
-          this.appendPlayLog('[播放] kernel eof pos=' + pos + ' dur=' + dur + ' -> next');
+          this.appendPlayLog('[播放] kernel eof pos=' + pos + ' dur=' + dur +
+            ' last=' + this.lastKernelDur + ' eof=' + (eof ? 1 : 0) + ' -> next');
           this.stopKernelPolling();
           this.releaseKernel();
           this.playNextAuto(false);
@@ -1561,6 +1577,8 @@ export class MediaService {
     this.kernelEngine = engine;
     this.kernelActive = true;
     this.kernelCompletedOnce = false;
+    this.lastKernelDur = 0;
+    this.kernelSawPlay = false;
     const playedGen: number = this.consumePlayIntent();
     appendPlayLog('[播放] soda -> ' + kernelName(engine.kind()) + ' gen=' + playedGen);
     engine.create({
