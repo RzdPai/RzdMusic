@@ -1902,9 +1902,31 @@ async function resolveOrderedFallback(source: string, songId: string, name: stri
     if (usable.length === 0) {
       continue;
     }
-    const hit: UrlResolveOutcome | null = await runOrderedGroup(usable, songId, name, singer,
-      onNotice, options);
-    attempted += usable.length;
+    // ★★★ 2026-12-04（用户反馈"一直酷我酷狗来回切"）：
+    //   以前同平台的取址(script/原平台)和**跨平台搜索**(酷我/酷狗…)在同一个并发池里跑
+    //   （`RESOLVE_CONCURRENCY = 3`），而"搜索别的平台"往往比"原平台直接取址"先返回
+    //   ⇒ 命中酷我/酷狗 → 记成 `switched=true`，把队列里的歌**改源**，
+    //   用户看到的就是每首歌都被切到酷我/酷狗，来回跳。
+    //   ⇒ 拆成两批：**先只跑"不需要搜索"的步骤（同一平台、各脚本、各音质）**，
+    //     全都不行才去跑跨平台搜索那批。顺序即语义：原平台优先。
+    const samePlatform: OrderedStep[] = [];
+    const crossPlatform: OrderedStep[] = [];
+    for (let i: number = 0; i < usable.length; i++) {
+      if (usable[i].search) {
+        crossPlatform.push(usable[i]);
+      } else {
+        samePlatform.push(usable[i]);
+      }
+    }
+    let hit: UrlResolveOutcome | null = null;
+    if (samePlatform.length > 0) {
+      hit = await runOrderedGroup(samePlatform, songId, name, singer, onNotice, options);
+      attempted += samePlatform.length;
+    }
+    if (hit === null && crossPlatform.length > 0) {
+      hit = await runOrderedGroup(crossPlatform, songId, name, singer, onNotice, options);
+      attempted += crossPlatform.length;
+    }
     if (hit !== null) {
       markProbeOk(hit.source, hit.quality);
       if (head.scriptId !== intendedScriptId) {
