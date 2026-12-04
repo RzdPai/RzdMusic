@@ -165,7 +165,7 @@ function effectivePlatformKeys(api: LXUserApiInfo): string[] {
 
 const SCRIPT_SWITCH_TIMEOUT_MS: number = 8000;
 const SCRIPT_READY_POLL_MS: number = 150;
-const SCRIPT_FAIL_COOLDOWN_MS: number = 3 * 60 * 1000;
+const SCRIPT_FAIL_COOLDOWN_MS: number = 60 * 1000;
 const SCRIPT_RELOAD_GRACE_MS: number = 1500;
 
 export class FallbackOptions {
@@ -969,6 +969,24 @@ function pickScriptCandidates(source: string, currentId: string): LXUserApiInfo[
   for (let i: number = 0; i < start; i++) {
     rotated.push(orderIds[i]);
   }
+  // ★ 2026-12-04：先数一下"没在冷却"的脚本有几个；一个都没有就清冷却强制重试
+  //   （旧链路同样不能出现"全部冷却 ⇒ 一个请求都不发"）。
+  let liveCount: number = 0;
+  for (let i: number = 0; i < rotated.length; i++) {
+    const id: string = rotated[i];
+    if (id === currentId) {
+      continue;
+    }
+    if ((scriptCooldown.get(id) ?? 0) <= now) {
+      liveCount++;
+    }
+  }
+  if (liveCount === 0 && rotated.length > 0) {
+    appendPlayLog('[换音源] all scripts cooled -> force retry (legacy)');
+    for (let i: number = 0; i < rotated.length; i++) {
+      scriptCooldown.delete(rotated[i]);
+    }
+  }
   const ordered: LXUserApiInfo[] = [];
   for (let i: number = 0; i < rotated.length; i++) {
     const id: string = rotated[i];
@@ -1466,10 +1484,16 @@ export async function resolveMusicUrlWithFallback(source: string, songId: string
         skippedCooldown++;
         continue;
       }
+      const engineWasReady: boolean = engineReady();
       const loaded: boolean = await switchToScript(c.scriptId);
       if (!loaded) {
         switchFailed++;
-        scriptCooldown.set(c.scriptId, Date.now() + SCRIPT_FAIL_COOLDOWN_MS);
+        // ★ 2026-12-04：引擎未就绪时失败**不记冷却**（见 ordered 路径同款注释）
+        if (engineWasReady) {
+          scriptCooldown.set(c.scriptId, Date.now() + SCRIPT_FAIL_COOLDOWN_MS);
+        }
+        appendPlayLog('[换音源] ' + c.scriptName + ' switch failed' +
+          (engineWasReady ? '（记冷却）' : '（引擎未就绪，不记冷却）'));
         skippedCooldown++;
         continue;
       }
@@ -1494,6 +1518,10 @@ export async function resolveMusicUrlWithFallback(source: string, songId: string
         (key !== c.platform ? '(脚本键=' + key + ')' : '') + '/' + r.quality);
       // A4：解析成功即证明该 (平台, 音质) 能返回真实音频，写进本次会话的探测缓存
       markProbeOk(c.platform, r.quality);
+      // ★ 2026-12-04：**成功即解除该脚本的冷却**（以前只会在失败时加冷却，成功不撤）
+      if (scriptCooldown.delete(c.scriptId)) {
+        appendPlayLog('[换音源] cooldown cleared ' + c.scriptName);
+      }
       return r;
     }
     // ⑥ 这一轮该 (脚本, 平台) 失败：**只在确定性失败时**拉黑；网络类失败不拉黑（带 60s TTL）
@@ -1819,6 +1847,24 @@ async function resolveOrderedFallback(source: string, songId: string, name: stri
       groups.push([steps[i]]);
     }
   }
+  // ★★★ 2026-12-04（用户反馈"还是不行"，日志：5 个音源全 `cooldown, skip`、
+  //   `cands=24 tried=0 skipped=24`、`ordered all failed tried=0/120`）：
+  //   **全部候选都在冷却里时，一个请求都没发就宣告失败** —— 用户看到的就是"点了不播、
+  //   等好几分钟才恢复"。这里加一条硬规则：**如果所有分组都在冷却，就清掉冷却强制重试一次**。
+  //   宁可多打几次请求，也不能让"全冷却"变成"完全不能用"。
+  let liveGroups: number = 0;
+  for (let g: number = 0; g < groups.length; g++) {
+    const sid: string = groups[g][0].scriptId;
+    if (sid === activeSourceId() || (scriptCooldown.get(sid) ?? 0) <= Date.now()) {
+      liveGroups++;
+    }
+  }
+  if (liveGroups === 0 && groups.length > 0) {
+    appendPlayLog('[换音源] all scripts cooled -> force retry (clear cooldown)');
+    for (let g: number = 0; g < groups.length; g++) {
+      scriptCooldown.delete(groups[g][0].scriptId);
+    }
+  }
   let attempted: number = 0;
   for (let g: number = 0; g < groups.length; g++) {
     const group: OrderedStep[] = groups[g];
@@ -1829,10 +1875,16 @@ async function resolveOrderedFallback(source: string, songId: string, name: stri
         appendPlayLog('[换音源] ' + head.scriptName + ' cooldown, skip group');
         continue;
       }
+      const engineWasReady: boolean = engineReady();
       const loaded: boolean = await switchToScript(head.scriptId);
       if (!loaded) {
-        scriptCooldown.set(head.scriptId, Date.now() + SCRIPT_FAIL_COOLDOWN_MS);
-        appendPlayLog('[换音源] ' + head.scriptName + ' switch failed, skip group');
+        // ★ 2026-12-04：**引擎没就绪导致的失败不算脚本的错**，不写冷却
+        //   （否则一次启动竞态就能把全部脚本冻住几分钟，用户看到"点了不播"）。
+        if (engineWasReady) {
+          scriptCooldown.set(head.scriptId, Date.now() + SCRIPT_FAIL_COOLDOWN_MS);
+        }
+        appendPlayLog('[换音源] ' + head.scriptName + ' switch failed' +
+          (engineWasReady ? '（记冷却）' : '（引擎未就绪，不记冷却）'));
         continue;
       }
     }
@@ -1859,6 +1911,9 @@ async function resolveOrderedFallback(source: string, songId: string, name: stri
         hit.switchedScriptName = head.scriptName;
       }
       appendPlayLog('[回退链] ordered hit ' + head.scriptName + '/' + hit.source + '/' + hit.quality);
+      if (scriptCooldown.delete(head.scriptId)) {
+        appendPlayLog('[换音源] cooldown cleared ' + head.scriptName);
+      }
       return hit;
     }
   }
