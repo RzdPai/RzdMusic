@@ -1,6 +1,6 @@
 import { LXSourceRequestData, LXMusicUrlResult, LXLyricResult, LXPicResult, LXSource, toLXSource, toLXSourceKey } from './Interface';
 import { lxEngineSendRequest, lxEngineRegisterPromise, lxEngineIsReady, lxLastRequestData,
-  scriptCanRunWithoutWebView, lxEngineEnsureWebView } from './LXSourceEngine';
+  lxEngineEnsureWebView } from './LXSourceEngine';
 import { lxSearch, lxLeaderboard, LXSearchSong } from './LXMusicSDK';
 import { lxSourceManager } from './LXSourceManager';
 import { isMfOnlyPlatform, mfGetLyric, mfGetMediaSource, mfGetSheetSongs, mfSearch, musicFreeApisForPlatform } from './MusicFreeAdapter';
@@ -587,9 +587,13 @@ export async function getLXMusicUrl(source: string, songId: string, quality: str
   const verdict: boolean | undefined = lookupVerdict(activeScriptId);
   const engineReady: boolean = lxEngineIsReady && lxEngineSendRequest !== null &&
     lxEngineRegisterPromise !== null;
-  const autoEligible: boolean = engineMode === 'auto' &&
-    (verdict === true || (verdict === undefined && scriptCanRunWithoutWebView(activeScriptId)));
-  const wantQuickJs: boolean = engineMode === 'quickjs' || autoEligible || !engineReady;
+  // ★★★ 2026-12-04（用户："2.0 正常，2.1 换引擎后才出现"）：
+  //   以前 `auto` 在"静态扫描说脚本不需要 DOM"时也**优先走 QuickJS** —— 但静态扫描只看语法，
+  //   运行时照样失败（真机：`[qjs] invoke 失败 … 握手请求格式错误`），失败还会被计成脚本故障、
+  //   把音源推进冷却，最终变成"一个请求都不发"。
+  //   ⇒ `auto` 只在**运行时验证过**（verdict === true）才走 QuickJS，否则直接走 WebView。
+  const autoEligible: boolean = engineMode === 'auto' && verdict === true;
+  const wantQuickJs: boolean = engineMode === 'quickjs' || autoEligible;
   if (wantQuickJs && engineMode !== 'webview') {
     const quickOut: QuickJsResolveOutcome = await resolveUrlViaQuickJs(reqData);
     if (quickOut.url.length > 0) {

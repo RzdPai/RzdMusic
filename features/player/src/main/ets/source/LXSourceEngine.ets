@@ -422,8 +422,14 @@ export struct LXSourceEngine {
     const onlyMusicUrl: boolean = this.scriptOnlyMusicUrl(apiInfo);
     // ★ 2026-12-04：`webMounted` 已经为 true（按需拉起/用户切到 ArkWeb）时**必须注入**，
     //   否则这条"兜底腿"拉起来也是空的（见 aboutToAppear 里 ensureWebView 的注释）。
-    const skipWeb: boolean = !this.webMounted && onlyMusicUrl && (mode === 'quickjs' ||
-      (mode === 'auto' && persisted !== false && canQuick));
+    // ★★★ 2026-12-04（用户："2.0 这些脚本都正常，2.1 我们换了引擎才出现的"）：
+    //   `auto` 以前是「静态扫描说脚本不需要 DOM ⇒ 就不挂 WebView，只交给 QuickJS」。
+    //   但静态扫描只看语法，**运行时照样会失败**（真机：`[qjs] invoke 失败 … 握手请求格式错误`）
+    //   ⇒ 没有 WebView 兜底，脚本一挂就全线不可用。
+    //   现在 `auto` 只在**运行时验证过这支脚本能用 QuickJS**（`persisted === true`）时才跳过 WebView，
+    //   其余一律挂 WebView —— 也就是回到 2.0「WebView 为主、QuickJS 为快通道」的行为。
+    const skipWeb: boolean = !this.webMounted && onlyMusicUrl &&
+      (mode === 'quickjs' || (mode === 'auto' && persisted === true));
     if (!skipWeb && !this.webMounted) {
       this.webMounted = true;
     }
