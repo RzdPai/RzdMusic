@@ -1395,6 +1395,8 @@ export class MediaService {
   private lastAfChain: string = '';
   /** 当前是否由内核引擎出声（play/pause/seek 分支据此路由）。 */
   private kernelActive: boolean = false;
+  /** 内核这次播放是否已判定结束（防轮询重复触发切歌）。 */
+  private kernelCompletedOnce: boolean = false;
   /**
    * ★ 2026-11-03：**内核引擎是否持有"出声权"**（`stateCall` 用它决定要不要理 AVPlayer 的事件）。
    *
@@ -1503,6 +1505,20 @@ export class MediaService {
       const engine: AudioKernel = this.kernelEngine;
       const pos: number = engine.position();
       const dur: number = engine.duration();
+      // 2026-12-04（用户：歌曲播放完不会下一首）：onCompleted 从来没被触发过（见 armKernel/startKernelPlayback 注释）
+      // 在线音频统一走 mpv 后必须自己判结束：eof-reached 或到达末尾（留 300ms）且处于播放中。
+      if (dur > 0 && !this.kernelCompletedOnce && this.getAppState().isPlay) {
+        const nearEnd: boolean = pos >= dur - 300;
+        const eof: boolean = engine.isEnded !== undefined && engine.isEnded();
+        if (eof || nearEnd) {
+          this.kernelCompletedOnce = true;
+          this.appendPlayLog('[播放] kernel eof pos=' + pos + ' dur=' + dur + ' -> next');
+          this.stopKernelPolling();
+          this.releaseKernel();
+          this.playNextAuto(false);
+          return;
+        }
+      }
       const st = this.getAppState();
       st.progress = pos;
       st.currentTime = MediaTools.msToCountdownTime(pos);
@@ -1544,6 +1560,7 @@ export class MediaService {
     const engine: AudioKernel = createKernel(preferredKernel());
     this.kernelEngine = engine;
     this.kernelActive = true;
+    this.kernelCompletedOnce = false;
     const playedGen: number = this.consumePlayIntent();
     appendPlayLog('[播放] soda -> ' + kernelName(engine.kind()) + ' gen=' + playedGen);
     engine.create({

@@ -236,6 +236,13 @@ export class MpvAudioEngine implements AudioKernel {
     appendPlayLog('[RzdMpv] net params set');
   }
 
+  /** mpv 是否已播完（`eof-reached` / `idle-active`）。 */
+  isEnded(): boolean {
+    const eof: string = this.read('eof-reached');
+    const idle: string = this.read('idle-active');
+    return eof.indexOf('yes') >= 0 || idle.indexOf('yes') >= 0;
+  }
+
   describeStream(): string {
     return 'codec=' + this.read('audio-codec-name') + ' format=' + this.read('file-format') +
       ' ao=' + this.read('current-ao');

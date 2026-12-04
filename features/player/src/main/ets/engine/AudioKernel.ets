@@ -56,6 +56,11 @@ export interface AudioKernel {
   kind(): PlaybackKernelKind;
   /** 创建并绑定回调。 */
   create(callbacks: AudioKernelCallbacks): void;
+  /**
+   * 是否已自然播完（可选）。缺省时调用方用"位置 >= 时长"判断。
+   * ★ 2026-12-04：`onCompleted` 回调没有任何内核实现，改为轮询本方法 / 位置。
+   */
+  isEnded?(): boolean;
   /** 装载地址（http/https/file）。 */
   prepare(url: string): void;
   /** 开始/恢复。 */
