@@ -19,13 +19,14 @@
       {
         "name": "default",
         "signingConfig": "default",
-        // compatibleSdkVersion 原来写 6.1.0(23)，但工程里用了 SDK 标注「起始 6.1.1(24)」的接口
-        // （例如 products/default/pages/Index.ets 的 HdsBarLayoutMode），编译期会报
-        // 「API is supported since SDK version 6.1.1(24). However, the current compatible SDK
-        // version is 6.1.0(23)」—— 上架前把最低兼容版本抬到 24，等于声明「只支持 HarmonyOS
-        // 6.1.1 及以上」，运行时不可能再落到没有该接口的系统上。
-        "compatibleSdkVersion": "6.1.1(24)",
-        "targetSdkVersion": "6.1.1(24)",
+        // ★ 2026-12-05（用户定稿）：**最低兼容版本直接抬到 API 26**。
+        //   背景：工程大量使用 API 26 的沉浸材质（`uiMaterial.ImmersiveMaterial` /
+        //   `systemMaterial` / `menuSystemMaterial`…），这些类在 24/25 设备上构造即抛异常
+        //   ⇒ 上架兼容性测试（Mate 60）报"应用启动失败"。
+        //   与其到处加 `sdkApiVersion >= 26` 守卫（已整体回退），不如**声明只支持 26 及以上**：
+        //   代码回到最干净的形态，运行时也不可能落到没有这些 API 的系统上。
+        "compatibleSdkVersion": "26.0.0",
+        "targetSdkVersion": "26.0.0",
         "runtimeOS": "HarmonyOS",
         "buildOption": {
           "strictMode": {
@@ -37,8 +38,8 @@
       {
         "name": "pc",
         "signingConfig": "default",
-        "compatibleSdkVersion": "6.1.0(23)",
-        "targetSdkVersion": "6.1.1(24)",
+        "compatibleSdkVersion": "26.0.0",
+        "targetSdkVersion": "26.0.0",
         "runtimeOS": "HarmonyOS",
         "buildOption": {
           "strictMode": {
