@@ -38,11 +38,7 @@ export class RzdSelectMenuMaterial implements AttributeModifier<SelectAttribute>
     instance.menuBackgroundColor($r('app.color.menu_surface'));
     instance.menuBackgroundBlurStyle(BlurStyle.COMPONENT_THICK);
     // ★ 光感优先：Select 的下拉菜单支持系统沉浸材质（bindMenu 的 options 不支持）
-    // ⚠️ 2026-12-05（上架测试 Mate 60 启动崩溃排查）：`menuSystemMaterial` 是 **API 26** 才有，
-    //   低版本设备上调用会抛异常（而这段跑在 build 里 ⇒ 直接崩）⇒ 必须按版本判断。
-    if (deviceInfo.sdkApiVersion >= 26) {
-      instance.menuSystemMaterial(immersiveMedium());
-    }
+    instance.menuSystemMaterial(immersiveMedium());
     // API 20+ 才支持菜单描边（本工程 compileSdk 已满足；低版本 SDK 会在运行时忽略）
     if (deviceInfo.sdkApiVersion >= 20) {
       instance.menuOutline({ width: 0.5, color: $r('app.color.menu_surface_border') });

@@ -13,7 +13,6 @@
  * limitations under the License.
  */
 import { uiMaterial } from '@kit.ArkUI';
-import { deviceInfo } from '@kit.BasicServicesKit';
 import { immersiveCapsuleShadow } from '../util/ImmersiveMaterialV26';
 
 /**
@@ -85,28 +84,15 @@ export struct ImmersiveSurface {
    *   ⇒ 壳里**关掉材质投影**，改由根节点用 `immersiveCapsuleShadow()`（胶囊形状）统一投，
    *     这样四颗玻璃的投影才是同一份（官方 FAQ 也是这么写的：要自定义 shadow 就先把 applyShadow 置 false）。
    */
-  private buildShellMaterial(): uiMaterial.ImmersiveMaterial | undefined {
-    // ★★★ 2026-12-05（上架测试驳回："应用启动失败…buildShellMaterial"，
-    //   测试环境 Mate 60）：
-    //   `uiMaterial.ImmersiveMaterial` 是 **API 26 才有的类**，而本应用兼容到 6.1.1(24)。
-    //   在 24/25 的设备上 `new` 它会直接抛异常，而这一步在 `build()` 里 ⇒ **整应用启动崩溃**。
-    //   ⇒ 先按 `sdkApiVersion` 快速跳过，再兜一层 try/catch（返回 undefined = 不使用材质，
-    //     下面的兜底色照常显示，功能不受影响）。
-    try {
-      if (deviceInfo.sdkApiVersion < 26) {
-        return undefined;
-      }
-      return new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.REGULAR,
-        applyShadow: false,
-        interactive: true,
-        // 保留此底板原有的深浅色赋色资源。
-        materialColor: $r('app.color.immersive_material_tint'),
-        lightEffect: { color: '#66FFFFFF' }
-      });
-    } catch (e) {
-      return undefined;
-    }
+  private buildShellMaterial(): uiMaterial.ImmersiveMaterial {
+    return new uiMaterial.ImmersiveMaterial({
+      style: uiMaterial.ImmersiveStyle.REGULAR,
+      applyShadow: false,
+      interactive: true,
+      // 保留此底板原有的深浅色赋色资源。
+      materialColor: $r('app.color.immersive_material_tint'),
+      lightEffect: { color: '#66FFFFFF' }
+    });
   }
 
   private radiusVp(): number {

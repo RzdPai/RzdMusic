@@ -12,7 +12,6 @@
  */
 
 import { uiMaterial } from '@kit.ArkUI';
-import { deviceInfo } from '@kit.BasicServicesKit';
 
 /** 光感材质工厂。 */
 export class RzdMaterial {
@@ -20,20 +19,11 @@ export class RzdMaterial {
    * 弹层用的系统沉浸材质（每处弹层现造一个即可，开销可忽略）。
    * @returns uiMaterial.Material
    */
-  static immersive(): uiMaterial.Material | undefined {
-    // ★ 2026-12-05：与 `ImmersiveSurface.buildShellMaterial()` 同因（API 26 才有的类，
-    //   在 24/25 设备上 `new` 会抛异常 ⇒ 兜一层，低版本直接不给材质）。
-    try {
-      if (deviceInfo.sdkApiVersion < 26) {
-        return undefined;
-      }
-      return new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.REGULAR,
-        applyShadow: true,
-        interactive: false
-      });
-    } catch (e) {
-      return undefined;
-    }
+  static immersive(): uiMaterial.Material {
+    return new uiMaterial.ImmersiveMaterial({
+      style: uiMaterial.ImmersiveStyle.REGULAR,
+      applyShadow: true,
+      interactive: false
+    });
   }
 }
