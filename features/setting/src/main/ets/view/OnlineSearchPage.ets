@@ -14,6 +14,7 @@
  */
 
 import { AppStorageV2, curves, display, RectShape, uiMaterial, uiObserver } from '@kit.ArkUI';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import {
@@ -2054,8 +2055,7 @@ export struct OnlineSearchPage {
           .backgroundColor(this.currentTabIndex() === idx ? this.themeState.color : Color.Transparent)
           // 与顶栏三颗同一套**官方材质**（带材质投影）；投影被视口切断的问题由容器侧的
           // `clipContent` 解决（见下面 `Scroll` 的链尾）。
-          .systemMaterial(this.currentTabIndex() === idx ?
-            uiMaterial.Material.empty : immersiveFromLevel(this.ambientState.level))
+          .systemMaterial(this.tabMaterialFor(idx))
           .onChange((): void => {
             this.selectTab(idx);
           })
@@ -2134,6 +2134,24 @@ export struct OnlineSearchPage {
   }
 
   /** 点页签：综合只切标志，其余走既有的 `changeSearchMode`（会自己重搜）。 */
+  /**
+   * 顶部页签的材质。
+   * ★ 2026-12-05（上架测试 Mate 60 启动崩溃排查）：`uiMaterial.Material.empty` / `systemMaterial`
+   *   都是 **API 26** 才有；低版本设备上访问会抛异常，而这段在 `build()` 里 ⇒ 启动崩溃。
+   *   低版本一律返回 `undefined`（= 不用材质，走 backgroundColor）。
+   */
+  private tabMaterialFor(idx: number): SystemUiMaterial | undefined {
+    try {
+      if (deviceInfo.sdkApiVersion < 26) {
+        return undefined;
+      }
+      return this.currentTabIndex() === idx ? uiMaterial.Material.empty
+        : immersiveFromLevel(this.ambientState.level);
+    } catch (e) {
+      return undefined;
+    }
+  }
+
   private selectTab(index: number): void {
     if (index === 0) {
       if (!this.overview) {
