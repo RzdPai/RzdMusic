@@ -10,7 +10,7 @@
  *   · 分区组件树：`RzdDocs/wujie/gen133/entry__src.main.ets.views.ReportTab.ets`
  *   · 分区属性：`ReportTab.logic.ets` 的 λ 闭包（HDS 字号令牌 / Progress 92+8 / padding 40 …）
  *
- * 数据层沿用我们自己的（`EchoReviewPage` 里的静态聚合，已导出）：推荐算法/记录口径不变。
+ * 数据层沿用我们自己的（`EchoData` 的聚合）：推荐算法/记录口径不变。
  */
 
 import {
@@ -23,9 +23,9 @@ import {
   ScrollEffectType, TitleSize
 } from '@kit.UIDesignKit';
 import {
-  EchoFavorite, EchoStats, EchoTopAlbum, EchoTopArtist, EchoTopSong, MonthOption, MonthRange,
-  EchoReviewPage, monthRangeOf
-} from './EchoReviewPage';
+  EchoData, EchoFavorite, EchoStats, EchoTopAlbum, EchoTopArtist, EchoTopSong, MonthOption, MonthRange,
+  monthRangeOf
+} from './EchoData';
 
 /** 圆环尺寸（无界 `completionBlock`：Progress 92 + strokeWidth 8）。 */
 const RING_VP: number = 92;
@@ -71,9 +71,9 @@ export struct EchoV2Page {
     const prev: MonthRange = monthRangeOf(this.monthOffset - 1);
     this.yearLabel = String(range.year) + ' 年';
     this.monthLabel = range.label;
-    this.monthOptions = EchoReviewPage.buildMonthOptions(all, range, this.monthOffset);
-    const stats: EchoStats = EchoReviewPage.buildStats(all, range, prev);
-    stats.newFavorites = EchoReviewPage.collectNewFavorites(this.store, range);
+    this.monthOptions = EchoData.buildMonthOptions(all, range, this.monthOffset);
+    const stats: EchoStats = EchoData.buildStats(all, range, prev);
+    stats.newFavorites = EchoData.collectNewFavorites(this.store, range);
     this.stats = stats;
   }
 
