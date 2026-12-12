@@ -57,7 +57,6 @@ import { dispatchShellPlaybackIntent, LXSourceHost, PlaybackPage, PlaybackPageCo
 import { RecommendPage } from 'recommendation';
 import { EchoV2Page } from 'recommendation';
 // 銆岀幇鍦ㄥ氨鍚€嶏細搴曟爮绗?2 涓〉绛撅紙鎺ㄨ崘 / **鐜板湪灏卞惉** / 鍥炲搷 / 鎴戠殑锛夈€?
-import { NowPlayingFeedPage } from 'recommendation';
 import {
   CAPSULE_SLACK_H,
   CAPSULE_SLACK_W,
@@ -3236,28 +3235,10 @@ struct Index {
     if (this.tabCfg().now) {
     TabContent() {
       Column() {
-        NowPlayingFeedPage({
-          // 搴曢儴璁╀綅涓庝笂闈€屾帹鑽愩€嶉〉鍚屼竴鍒ゆ嵁锛圚DS 娴姩鑳跺泭搴曟爮 6.1.1(24)/60100 璧锋墠瀛樺湪锛夛細
-          // 56 = 鑳跺泭楂橈紝+16 = `barBottomMargin` 鐨勫父瑙勫€笺€傚畠鍔犲湪**婊戝姩鍗＄墖鑷繁**韬笂锛?
-          // 杩欐牱姣忎竴灞忛兘鑳芥濂借翰寮€搴曟爮锛堣 `NowPlayingFeedPage.FEED_DEFAULT_BOTTOM_RESERVE_VP`锛夈€?
-          // ★ 2026-11-01（用户：平板上「现在就听」的进度条/控制行被 Tab 栏挡住）：
-          //   平板走 HdsTabs 的**双行**底栏（图标+文字），比手机的浮动胶囊更高 ⇒ 额外再让出一行高度。
-          bottomReserveVp: (deviceInfo.distributionOSApiVersion >= 60100 ? 56 + 16 : 56) +
-            (this.breakpointEnv.widthBreakpoint === WidthBreakpoint.WIDTH_LG || this.breakpointEnv.widthBreakpoint === WidthBreakpoint.WIDTH_XL ? 56 : 0),
-          scrollTopCommand: this.tabScrollTopCommands[1],
-          // 鈽呪槄 2026-10-15 鐢ㄦ埛锛氥€屾垜鍚姩搴旂敤杩囦竴浼氬氨浼氳嚜鍔ㄥ紑濮嬫挱鏀撅紝**鑷姩寮€濮嬫挱鏀剧殑閫昏緫搴旇鏄垜鎵撳紑
-          //    閭ｄ釜鐜板湪灏卞惉鐨勯〉闈㈢殑鏃跺€?*銆嶃€傛牴鍥犳槸 `HdsTabs` 鐨?`TabContent` 瀛愰〉闈?*鍚姩鏃跺氨鎸傝浇**
-          //    鈬?椤甸潰閲岀殑 `applyRows()` 涓€鍒版暟鎹氨璧锋挱浜嗭紙鐢ㄦ埛杩樺湪棣栭〉锛夈€?
-          //    鈬?涓嬪彂**鏈〉鍦ㄥ簳鏍忛噷鐨勪笅鏍?*锛堟槸涓父閲忥級锛岄〉闈㈣嚜宸辫繛 `TabSwitchState` 鍒?鐜板湪鍦ㄤ笉鍦ㄥ睆骞曚笂"
-          //      锛坄@Monitor('tabState.tabIndex')`锛夛紝鍙湁鍦ㄥ墠鍙版墠璧锋挱銆?
-          //    鈿狅笍 **涓嶈鏀规垚"澹冲眰浼?`isActive: this.tabState.tabIndex === 鈥"**锛欰rkUI V2 鏄?璇绘墠璁㈤槄"锛?
-          //      鍒囬〉绛炬椂閲嶇粯鐨勬槸璇讳簡 `tabIndex` 鐨勯偅鍑犱釜 `TabBarItem` 鑺傜偣锛屾湰椤佃繖涓?`@Param`
-          //      **涓嶄繚璇佽閲嶆柊姹傚€?* 鈬?`isActive` 浼氫竴鐩村仠鍦ㄥ垵鍊硷紙闈欓粯澶辨晥锛夈€?
-          //    鈿狅笍 鍙傛暟鍚?*涓嶈兘鍙?`tabIndex`**锛歚CustomComponent` 鑷繁鏈変竴涓悓鍚嶆柟娉?
-          //      锛堥€氱敤灞炴€?`tabIndex(index)`锛夛紝鑷畾涔夌粍浠堕噷鍚屽悕浼?**缂栬瘧澶辫触**锛堟湰鏈哄疄娴嬶細
-          //      `Property 'tabIndex' 鈥?is not assignable to the same property in base type 'CustomComponent'`锛夈€?
-          barTabIndex: NOW_PLAYING_TAB_INDEX
-        })
+        // ★ 2026-12-12：按无界的结构，第 2 个页签（「刷歌」）挂的是**播放页本身**
+        //   （`MainPage` 的 TabContent 里实例化 `PlayerPage`），不是独立 feed 页。
+        //   这里先切到页签内形态的播放页；竖向 Swiper 刷歌在播放页内部实现。
+        PlaybackPage({ inTabMode: true })
           .layoutWeight(1)
       }
       .width(StyleConstants.FULL_WIDTH)
