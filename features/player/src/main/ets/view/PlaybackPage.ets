@@ -692,7 +692,16 @@ export struct PlaybackPage {
   onMetaEndpointChanged(): void {
     this.publishMetaEndpoint(false);
     this.publishMetaEndpoint(true);
+    // ★ 2026-12-12：页签内形态（刷歌）换歌时通知壳层"可能需要续拉"。
+    //   这里**不直接**调 `FeedFlowService`（player 不能反向依赖 recommendation），
+    //   只写一个递增序号，由壳层 `@Monitor` 接住 → 壳层调续拉。
+    if (this.inTabMode) {
+      this.feedMoreTick = this.feedMoreTick + 1;
+    }
   }
+
+  /** 换歌计数（页签内形态用；壳层 `@Monitor` 接住后续拉刷歌队列）。 */
+  @Local feedMoreTick: number = 0;
 
   /**
    * @returns 濠殿喗绻傞惌渚€鎯佸┑鍥ヤ簻闁汇垻顭堟禍婵嗏槈閹绢垰浜惧┑鈽嗗灱娴滐綁銆侀幋锔藉剭?*閻庡綊娼荤粻鎴﹀船鐎涙ɑ缍囩痪顓炴噽閻?*闂佹寧绋戝濡忛梺鎸庣☉椤︻參鍩€?

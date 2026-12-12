@@ -54,7 +54,7 @@ import {
 , TabBarConfigModel } from 'musicbasic';
 import { dispatchShellPlaybackIntent, LXSourceHost, PlaybackPage, PlaybackPageCoverContent, PlayerViewModel, warmUpLxSources,
   prewarmCurrentSongMesh } from 'player';
-import { RecommendPage } from 'recommendation';
+import { RecommendPage, FeedFlowService } from 'recommendation';
 import { EchoV2Page } from 'recommendation';
 // 銆岀幇鍦ㄥ氨鍚€嶏細搴曟爮绗?2 涓〉绛撅紙鎺ㄨ崘 / **鐜板湪灏卞惉** / 鍥炲搷 / 鎴戠殑锛夈€?
 import {
@@ -363,6 +363,17 @@ struct Index {
   /** Shared playback and UI state (queue, mini bar, full-screen flag). */
   @Local appState: MusicAppState =
     AppStorageV2.connect(MusicAppState, AppStorageKeys.MUSIC_APP_STATE, () => new MusicAppState())!;
+
+  /**
+   * 刷歌续拉：换歌时若队列剩余不足，补下一批（原 `NowPlayingFeedPage.loadMore` 的数据侧）。
+   *
+   * ★ 2026-12-12：feed 页删除后，续拉由壳层驱动 —— 播放页在页签内形态下只管播，
+   *   队列长度/榜单页码都由 `FeedFlowService` 管。
+   */
+  @Monitor('appState.selectIndex')
+  onFeedIndexForPrefetch(): void {
+    void FeedFlowService.ensureMore(this.appState, this.getUIContext(), this.appState.selectIndex);
+  }
   /** External intents (e.g. deep link) that request opening the player shell. */
   @Local intentState: PlaybackIntentState =
     AppStorageV2.connect(PlaybackIntentState, AppStorageKeys.PLAYBACK_INTENT_STATE, () => new PlaybackIntentState())!;
@@ -3237,9 +3248,12 @@ struct Index {
       Column() {
         // ★ 2026-12-12：按无界的结构，第 2 个页签（「刷歌」）挂的是**播放页本身**
         //   （`MainPage` 的 TabContent 里实例化 `PlayerPage`），不是独立 feed 页。
-        //   这里先切到页签内形态的播放页；竖向 Swiper 刷歌在播放页内部实现。
+        //   刷歌的队列播种 / 续拉由 `FeedFlowService` 负责（原 feed 页的数据侧搬过去）。
         PlaybackPage({ inTabMode: true })
           .layoutWeight(1)
+          .onAppear((): void => {
+            void FeedFlowService.ensureSeeded(this.appState, this.getUIContext());
+          })
       }
       .width(StyleConstants.FULL_WIDTH)
       .height(StyleConstants.FULL_HEIGHT)

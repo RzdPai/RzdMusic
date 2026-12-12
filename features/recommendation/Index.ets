@@ -22,5 +22,6 @@ export { HomePlazaSection } from './src/main/ets/view/HomePlazaSection';
 export { HomeRankingSection } from './src/main/ets/view/HomeRankingSection';
 export { EchoV2Page } from './src/main/ets/view/EchoV2Page';
 export { EchoData } from './src/main/ets/view/EchoData';
+export { FeedFlowService } from './src/main/ets/util/FeedFlowService';
 
 export { FeedRecommendEngine, FeedRecommendPick } from './src/main/ets/util/FeedRecommendEngine';
