@@ -354,6 +354,27 @@ export struct PlaybackPage {
    * 页签内没有"返回"语义 ⇒ 不渲染顶栏返回键；其余形态与全屏播放页一致。
    */
   @Param inTabMode: boolean = false;
+  /**
+   * 页签内形态要给**浮动页签栏**让出的高度（vp）。
+   *
+   * ★★★ 2026-12-12（用户截图："我们的这个控制按钮都被底栏挡住了"）：
+   *   页签内形态下，播放页与全屏播放页共用同一套布局，底部只让了系统导航条
+   *   （`navigationBarBottomVp`）⇒ 浮动页签胶囊（56 + 16 间距）正好压在播放大键上。
+   *   这里按页签形态补一份让位（数字与壳层 `FLOATING_MINI_BAR_HEIGHT_VP` = 56 同源，
+   *   16 是页签胶囊的底部间距；平板双行底栏再加一行 56）。
+   */
+  private static readonly TAB_BAR_RESERVE_VP: number = 56 + 16;
+
+  /** 底部要让出的总高度：系统导航条 +（页签内形态时）页签栏。 */
+  private bottomInsetVp(): number {
+    const nav: number = this.windowInfo.navigationBarBottomVp;
+    if (!this.inTabMode) {
+      return nav;
+    }
+    const wide: boolean = this.breakpointEnv.widthBreakpoint === WidthBreakpoint.WIDTH_LG ||
+      this.breakpointEnv.widthBreakpoint === WidthBreakpoint.WIDTH_XL;
+    return nav + PlaybackPage.TAB_BAR_RESERVE_VP + (wide ? 56 : 0);
+  }
   /** Swiper page index (lyrics vs main stack on some layouts). */
   /** 閻熸粎澧楅幐鍛婃櫠?Swiper 婵＄偑鍊楅。顔炬? = 闁诲繐绻嬬欢姘焽閻楀牄浜滅痪鏉款槺缁€? = 濠殿喗绻傞惌渚€鎯佸┑鍥ヤ簻缁炬澘顦辩粈鍡涙煏?*/
   @Local playbackSwiperIndex: number = 0;
@@ -6650,7 +6671,7 @@ export struct PlaybackPage {
         .width(StyleConstants.FULL_WIDTH)
         .height(StyleConstants.FULL_HEIGHT)
         .padding({
-          bottom: this.windowInfo.navigationBarBottomVp,
+          bottom: this.bottomInsetVp(),
           top: this.windowInfo.statusBarTopVp
         })
       }
@@ -7059,7 +7080,7 @@ export struct PlaybackPage {
         left: 56,
         right: 56,
         top: this.windowInfo.statusBarTopVp,
-        bottom: this.windowInfo.navigationBarBottomVp
+        bottom: this.bottomInsetVp()
       })
       // 闂?闂佺儵鏅╅崰妤呮偉?闂?闂?*闂佸憡甯掑Λ娆撳极椤旇￥浜归柟鐑樺灩濞硷綁鎮归崶褝鏀婚柡?*闂佹寧绋戦悧鎾愁焽娴兼潙绾ч柟绋垮閺嗘粓鏌ㄥ☉姗嗘Т闁逞屽墯閺岋繝鍩€?婵炴垶鎸告鎼侇敊閺冨倷娌煫鍥ㄧ☉娴滄繂顭跨捄鍝勵仾闁搞劍姘ㄩ埀顒傛暩濞呫垻妲愬┑瀣仩闁糕剝鐟﹂弳鐘绘偡濞嗗海顦﹂柣锝囧У缁嬪绻濋崶銊︺€冮梺姹囧妼鐎氼參寮悙鐑樼厒濠电偛绨遍崑?
       .onAppear((): void => {
