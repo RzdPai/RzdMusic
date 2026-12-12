@@ -180,7 +180,7 @@
  * 壳层那半条用 `grep PlaybackIntent` / `RzdPlayerRoute` / `RzdMiniBarHide`。
  */
 
-import { AppStorageV2, uiObserver } from '@kit.ArkUI';
+import { AppStorageV2, SymbolGlyphModifier, uiObserver } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { effectKit } from '@kit.ArkGraphics2D';
@@ -1728,12 +1728,26 @@ export struct NowPlayingFeedPage {
     this.toast(label);
   }
 
-  /** 左上角模式菜单的内容（当前模式打勾）。 */
+  /**
+   * 左上角模式菜单的内容。
+   *
+   * ★★★ 2026-12-12（用户："无界…甚至连现在就听页面左上角切换模式的弹出菜单都比我们的要好看"）：
+   *   无界（1.33 字节码 `PlayerPage.#~@0>@15*`）用的是
+   *   `MenuItem.create({ content, symbolEndIcon })` —— **右侧是勾选图标**，不是文字 `✓`；
+   *   不可用的模式用 `MenuItem.enabled(false)` + 文案里带说明（"熟悉（收藏多一些歌后可用）"）。
+   *   ⇒ 这里对齐：`symbolEndIcon` 用系统 `checkmark`，不再拼文字 `✓`（`labelInfo` 会占一整列，
+   *     行高与对齐都和无界不一样）。
+   */
   @Builder
   private FeedModeMenu() {
     Menu() {
       ForEach(this.feedModeOptions(), (opt: FeedModeOption) => {
-        MenuItem({ content: opt.label, labelInfo: this.feedMode === opt.value ? '✓' : '' })
+        MenuItem({
+          content: opt.label,
+          symbolEndIcon: this.feedMode === opt.value
+            ? new SymbolGlyphModifier($r('sys.symbol.checkmark'))
+            : undefined
+        })
           .onClick((): void => {
             this.applyFeedMode(opt.value);
           })
