@@ -40,6 +40,11 @@ export struct TopAreaComponent {
   @Param onBackClick: () => void = (): void => {
   };
   /**
+   * 是否画左上角返回键。
+   * ★ 2026-12-12：页签内形态（无界「刷歌」= `PlayerPage`）没有"返回"语义 ⇒ 传 false。
+   */
+  @Param showBack: boolean = true;
+  /**
    * 共享播放意图（`AppStorageV2`）—— 右上角这颗按钮靠它把「打开歌曲菜单」传给
    * 真正挂弹层的 `ControlAreaComponent`（本组件被挂两处，不做父子参数链）。
    *
@@ -76,14 +81,16 @@ export struct TopAreaComponent {
   /** Renders back and song-menu row with safe-area aware trailing padding. */
   build() {
     Row() {
-      Image($r('app.media.ic_back_down'))
-        .width(24)
-        .height(24)
-        .accessibilityText('返回')
-        .accessibilityLevel('yes')
-        .onClick((): void => {
-          this.onBackClick();
-        })
+      if (this.showBack) {
+        Image($r('app.media.ic_back_down'))
+          .width(24)
+          .height(24)
+          .accessibilityText('返回')
+          .accessibilityLevel('yes')
+          .onClick((): void => {
+            this.onBackClick();
+          })
+      }
       SymbolGlyph($r('sys.symbol.dot_grid_1x2_circle'))
         .fontSize(24)
         .fontWeight(FontWeight.Regular)
