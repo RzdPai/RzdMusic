@@ -274,7 +274,7 @@ export struct AccountManageSheet {
     .padding(10)
     .borderRadius(ACCOUNT_BLOCK_RADIUS)
     // 与"华为账号卡"同一底色（实色卡底），不再是浮层黑
-    .backgroundColor($r('app.color.card_background'))
+    .backgroundColor($r('app.color.glass_row_surface'))
     .margin({ bottom: 8 })
   }
 
@@ -313,7 +313,7 @@ export struct AccountManageSheet {
               .height(38)
               .borderRadius(19)
               .textAlign(TextAlign.Center)
-              .backgroundColor($r('app.color.card_background'))
+              .backgroundColor($r('app.color.glass_row_surface'))
             Text('暂无账号，请在下方面板添加')
               .fontSize(12)
               .fontColor($r('sys.color.font_tertiary'))
@@ -449,7 +449,7 @@ export struct AccountManageSheet {
           .height(330)
           .padding(18)
           .borderRadius(ACCOUNT_BLOCK_RADIUS)
-          .backgroundColor($r('app.color.card_background'))
+          .backgroundColor($r('app.color.glass_row_surface'))
           .margin({ top: 10 })
 
           if (this.error.length > 0) {
