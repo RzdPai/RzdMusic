@@ -1,144 +1,156 @@
 {
-    "color": [
-        {
-            "name": "menu_selected_surface",
-            "value": "#2EFFFFFF"
-        },
-        {
-            "name": "menu_surface",
-            "value": "#1C1C1E"
-        },
-        {
-            "name": "menu_surface_border",
-            "value": "#26FFFFFF"
-        },
-        {
-            "name": "panel_surface",
-            "value": "#1C1C1E"
-        },
-        {
-            "name": "primary60",
-            "value": "#99FFFFFF"
-        },
-        {
-            "name": "primary40",
-            "value": "#66FFFFFF"
-        },
-        {
-            "name": "primary5",
-            "value": "#0CFFFFFF"
-        },
-        {
-            "name": "on_primary90",
-            "value": "#E5000000"
-        },
-        {
-            "name": "font_primary",
-            "value": "#E5FFFFFF"
-        },
-        {
-            "name": "font_tertiary",
-            "value": "#66FFFFFF"
-        },
-        {
-            "name": "icon_primary",
-            "value": "#E5FFFFFF"
-        },
-        {
-            "name": "background_secondary",
-            "value": "#000000"
-        },
-        {
-            "name": "page_background",
-            "value": "#000000"
-        },
-        {
-            "name": "card_background",
-            "value": "#1C1D1F"
-        },
-        {
-            "name": "comp_background_list_card",
-            "value": "#19FFFFFF"
-        },
-        {
-            "name": "chip_surface",
-            "value": "#3A3B3D"
-        },
-        {
-            "name": "capsule_background",
-            "value": "#2C2D2F"
-        },
-        {
-            "name": "background_secondary_translucent",
-            "value": "#E6000000"
-        },
-        {
-            "name": "playlist_detail_background",
-            "value": "#17181A"
-        },
-        {
-            "name": "morph_mini_solid_surface",
-            "value": "#FF202224"
-        },
-        {
-            "name": "floating_mini_bar_sheet_background",
-            "value": "#CC202224"
-        },
-        {
-            "name": "floating_mini_bar_immersive_background",
-            "value": "#33202224"
-        },
-        {
-            "name": "pc_floating_mini_bar_immersive_surface",
-            "value": "#202224"
-        },
-        {
-            "name": "comp_divider",
-            "value": "#33FFFFFF"
-        },
-        {
-            "name": "mini_bar_primary",
-            "value": "#E6FFFFFF"
-        },
-        {
-            "name": "mini_bar_cover_ring_track",
-            "value": "#33FFFFFF"
-        },
-        {
-            "name": "mini_bar_cover_ring_progress",
-            "value": "#E6FFFFFF"
-        },
-        {
-            "name": "mini_bar_cover_rhythm_glyph",
-            "value": "#E6FFFFFF"
-        },
-        {
-            "name": "playlist_detail_song_title",
-            "value": "#E6FFFFFF"
-        },
-        {
-            "name": "playlist_detail_tag_text",
-            "value": "#E6B673"
-        },
-        {
-            "name": "playlist_detail_tag_background",
-            "value": "#33E6B673"
-        },
-        {
-            "name": "playlist_play_all_icon",
-            "value": "#FF1949"
-        },
-        {
-            "name": "immersive_glass_overlay",
-            "value": "#33000000"
-        },
-        {
-            "name": "immersive_glass_shadow",
-            "value": "#40000000"
-        },
-        {
-            "name": "immersive_material_tint",
-            "value": "#59000000"
-        }
-    ]
+  "color": [
+    {
+      "name": "menu_selected_surface",
+      "value": "#2EFFFFFF"
+    },
+    {
+      "name": "menu_surface",
+      "value": "#1C1C1E"
+    },
+    {
+      "name": "menu_surface_border",
+      "value": "#26FFFFFF"
+    },
+    {
+      "name": "panel_surface",
+      "value": "#1C1C1E"
+    },
+    {
+      "name": "primary60",
+      "value": "#99FFFFFF"
+    },
+    {
+      "name": "primary40",
+      "value": "#66FFFFFF"
+    },
+    {
+      "name": "primary5",
+      "value": "#0CFFFFFF"
+    },
+    {
+      "name": "on_primary90",
+      "value": "#E5000000"
+    },
+    {
+      "name": "font_primary",
+      "value": "#E5FFFFFF"
+    },
+    {
+      "name": "font_tertiary",
+      "value": "#66FFFFFF"
+    },
+    {
+      "name": "icon_primary",
+      "value": "#E5FFFFFF"
+    },
+    {
+      "name": "background_secondary",
+      "value": "#000000"
+    },
+    {
+      "name": "page_background",
+      "value": "#000000"
+    },
+    {
+      "name": "card_background",
+      "value": "#1C1D1F"
+    },
+    {
+      "name": "comp_background_list_card",
+      "value": "#19FFFFFF"
+    },
+    {
+      "name": "chip_surface",
+      "value": "#3A3B3D"
+    },
+    {
+      "name": "capsule_background",
+      "value": "#2C2D2F"
+    },
+    {
+      "name": "background_secondary_translucent",
+      "value": "#E6000000"
+    },
+    {
+      "name": "playlist_detail_background",
+      "value": "#17181A"
+    },
+    {
+      "name": "morph_mini_solid_surface",
+      "value": "#FF202224"
+    },
+    {
+      "name": "floating_mini_bar_sheet_background",
+      "value": "#CC202224"
+    },
+    {
+      "name": "floating_mini_bar_immersive_background",
+      "value": "#33202224"
+    },
+    {
+      "name": "pc_floating_mini_bar_immersive_surface",
+      "value": "#202224"
+    },
+    {
+      "name": "comp_divider",
+      "value": "#33FFFFFF"
+    },
+    {
+      "name": "mini_bar_primary",
+      "value": "#E6FFFFFF"
+    },
+    {
+      "name": "mini_bar_cover_ring_track",
+      "value": "#33FFFFFF"
+    },
+    {
+      "name": "mini_bar_cover_ring_progress",
+      "value": "#E6FFFFFF"
+    },
+    {
+      "name": "mini_bar_cover_rhythm_glyph",
+      "value": "#E6FFFFFF"
+    },
+    {
+      "name": "playlist_detail_song_title",
+      "value": "#E6FFFFFF"
+    },
+    {
+      "name": "playlist_detail_tag_text",
+      "value": "#E6B673"
+    },
+    {
+      "name": "playlist_detail_tag_background",
+      "value": "#33E6B673"
+    },
+    {
+      "name": "playlist_play_all_icon",
+      "value": "#FF1949"
+    },
+    {
+      "name": "immersive_glass_overlay",
+      "value": "#33000000"
+    },
+    {
+      "name": "immersive_glass_shadow",
+      "value": "#40000000"
+    },
+    {
+      "name": "immersive_material_tint",
+      "value": "#59000000"
+    },
+    {
+      "name": "glass_row_surface",
+      "value": "#14FFFFFF"
+    },
+    {
+      "name": "glass_row_surface_strong",
+      "value": "#24FFFFFF"
+    },
+    {
+      "name": "glass_border",
+      "value": "#26FFFFFF"
+    }
+  ]
 }

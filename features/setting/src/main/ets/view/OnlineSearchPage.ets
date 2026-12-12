@@ -1835,10 +1835,24 @@ export struct OnlineSearchPage {
     return Math.max(0, this.searchMiniBarWinWVp() - SEARCH_MINI_BAR_SIDE_MARGIN * 2);
   }
 
+  /**
+   * 播放条距**窗口底**的边距 = 设计留白 + 系统导航条（手势条）高度。
+   *
+   * ★★★ 2026-12-12（用户："搜索页那个播放条…键盘未唤出（此时播放条位于屏幕底部）点不动"）：
+   *   原来是写死的 `12`，**没算导航条高度** ⇒ 键盘收起时整条正好落在系统手势区
+   *   （底部 24~32vp 那条 home indicator 带）里，点击被系统吞掉，表现就是"点不动"；
+   *   键盘弹出时它被抬到键盘上方（不在手势区）⇒ 又能点了 —— 与用户描述完全吻合。
+   *   本仓其它二级页一直是 `56 + 8 + getNavigationBarBottomVpFromWindowUtil()` 的口径，这里对齐。
+   */
+  private searchMiniBarBottomMarginVp(): number {
+    return SEARCH_MINI_BAR_BOTTOM_MARGIN + getNavigationBarBottomVpFromWindowUtil();
+  }
+
   /** 键盘弹出时把播放条抬到键盘上方（WindowUtil 的 avoidKeyboard 是 @Trace，会驱动重排）。 */
   private searchMiniBarKeyboardLiftVp(): number {
     const kb: number = WindowUtil.getInstance().resolveKeyboardBottomVp();
-    return kb > SEARCH_MINI_BAR_BOTTOM_MARGIN ? kb - SEARCH_MINI_BAR_BOTTOM_MARGIN : 0;
+    const margin: number = this.searchMiniBarBottomMarginVp();
+    return kb > margin ? kb - margin : 0;
   }
 
   private searchMiniBarWinWVp(): number {
@@ -1854,7 +1868,7 @@ export struct OnlineSearchPage {
     MiniBarMaterialCapsule({
       barWidth: this.searchMiniBarWidthVp(),
       barHeight: SEARCH_MINI_BAR_H,
-      bottomMargin: SEARCH_MINI_BAR_BOTTOM_MARGIN,
+      bottomMargin: this.searchMiniBarBottomMarginVp(),
       material: buildTitleMaterial(this.ambientState.level),
       fitWinWVp: this.searchMiniBarWinWVp(),
       fitSideMarginVp: SEARCH_MINI_BAR_SIDE_MARGIN
@@ -3114,7 +3128,7 @@ export struct OnlineSearchPage {
         .width('100%')
         .height('100%')
         .justifyContent(FlexAlign.End)
-        .padding({ bottom: SEARCH_MINI_BAR_BOTTOM_MARGIN })
+        .padding({ bottom: this.searchMiniBarBottomMarginVp() })
         // 键盘避让：键盘弹出时整条上抬，避免被输入法盖住
         .translate({ y: -this.searchMiniBarKeyboardLiftVp() })
         .hitTestBehavior(HitTestMode.Transparent)

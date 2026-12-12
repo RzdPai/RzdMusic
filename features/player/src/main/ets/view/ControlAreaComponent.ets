@@ -1243,7 +1243,7 @@ export struct ControlAreaComponent {
           .height(48)
           .padding({ left: 16, right: 16 })
           .borderRadius(10)
-          .backgroundColor($r('app.color.panel_surface'))
+          .backgroundColor($r('app.color.glass_row_surface'))
           .onClick(() => {
             if (this.menuQualityMode === 'download') {
               this.downloadPickedQuality(q);
@@ -1342,7 +1342,7 @@ export struct ControlAreaComponent {
             .height(44)
             .fontSize(15)
             .borderRadius(10)
-            .backgroundColor($r('app.color.panel_surface'))
+            .backgroundColor($r('app.color.glass_row_surface'))
             .fontColor($r('app.color.font_primary'))
             .onClick(() => {
               this.backToMenuRoot();
@@ -1497,7 +1497,7 @@ export struct ControlAreaComponent {
     .height(48)
     .padding({ left: 16, right: 16 })
     .borderRadius(10)
-    .backgroundColor($r('app.color.background_secondary'))
+    .backgroundColor($r('app.color.glass_row_surface'))
     .onClick((): void => {
       SleepTimerService.getInstance().cancel();
       this.closeMenuSheet();
@@ -1515,7 +1515,7 @@ export struct ControlAreaComponent {
       .height(48)
       .padding({ left: 16, right: 16 })
       .borderRadius(10)
-      .backgroundColor($r('app.color.background_secondary'))
+      .backgroundColor($r('app.color.glass_row_surface'))
       .onClick((): void => {
         SleepTimerService.getInstance().startMinutes(minutes);
         this.closeMenuSheet();
@@ -1542,7 +1542,7 @@ export struct ControlAreaComponent {
     .height(48)
     .padding({ left: 16, right: 16 })
     .borderRadius(10)
-    .backgroundColor($r('app.color.background_secondary'))
+    .backgroundColor($r('app.color.glass_row_surface'))
     .onClick((): void => {
       SleepTimerService.getInstance().startAfterCurrentTrack(this.playerViewModel.appState.selectIndex);
       this.closeMenuSheet();
@@ -1586,7 +1586,7 @@ export struct ControlAreaComponent {
       .height(48)
       .padding({ left: 16, right: 16 })
       .borderRadius(10)
-      .backgroundColor($r('app.color.background_secondary'))
+      .backgroundColor($r('app.color.glass_row_surface'))
       .onClick((): void => {
         this.applySpeedRate(rate);
       })
@@ -1648,7 +1648,7 @@ export struct ControlAreaComponent {
             .height(44)
             .padding({ left: 14, right: 14 })
             .borderRadius(10)
-            .backgroundColor($r('app.color.background_secondary'))
+            .backgroundColor($r('app.color.glass_row_surface'))
             .onClick(() => {
               this.addToPlaylist(p);
             })

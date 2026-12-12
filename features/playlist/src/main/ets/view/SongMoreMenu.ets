@@ -707,7 +707,7 @@ export struct SongMoreMenu {
               .height(44)
               .padding({ left: 14, right: 14 })
               .borderRadius(10)
-              .backgroundColor($r('app.color.background_secondary'))
+              .backgroundColor($r('app.color.glass_row_surface'))
               .onClick(() => {
                 this.addToPlaylist(p);
               })
