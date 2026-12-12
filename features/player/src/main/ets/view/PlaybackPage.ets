@@ -348,6 +348,11 @@ export struct PlaybackPage {
   @Local isTabletFalse: boolean = false;
   /** When true, renders the wide split panel layout (no top bar, custom paddings). */
   @Param panelLayout: boolean = false;
+  /**
+   * 页签内形态：无界「刷歌」页签就是直接挂 `PlayerPage`（同一份播放页，不另做 feed 页）。
+   * 页签内没有"返回"语义 ⇒ 不渲染顶栏返回键；其余形态与全屏播放页一致。
+   */
+  @Param inTabMode: boolean = false;
   /** Swiper page index (lyrics vs main stack on some layouts). */
   /** 閻熸粎澧楅幐鍛婃櫠?Swiper 婵＄偑鍊楅。顔炬? = 闁诲繐绻嬬欢姘焽閻楀牄浜滅痪鏉款槺缁€? = 濠殿喗绻傞惌渚€鎯佸┑鍥ヤ簻缁炬澘顦辩粈鍡涙煏?*/
   @Local playbackSwiperIndex: number = 0;
