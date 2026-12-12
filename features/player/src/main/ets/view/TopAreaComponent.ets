@@ -13,10 +13,11 @@
  * limitations under the License.
  */
 
-import { AppStorageV2, uiObserver } from '@kit.ArkUI';
+import { AppStorageV2, SymbolGlyphModifier, uiObserver } from '@kit.ArkUI';
 import {
   AppStorageKeys,
   getWindowInfoState,
+  MusicStoreService,
   ImmersiveType,
   Logger,
   PlaybackIntentState,
@@ -44,6 +45,17 @@ export struct TopAreaComponent {
    * ★ 2026-12-12：页签内形态（无界「刷歌」= `PlayerPage`）没有"返回"语义 ⇒ 传 false。
    */
   @Param showBack: boolean = true;
+  /**
+   * 是否画「推荐模式」菜单（常规 / 熟悉 / 探索）。
+   *
+   * ★ 2026-12-12（用户："无界…连现在就听页面左上角切换模式的弹出菜单都比我们的要好看"）：
+   *   无界 `PlayerPage.recModeInTopBar` 把模式菜单放在**顶栏**；菜单项用
+   *   `MenuItem.symbolEndIcon = recModeMark(mode)`、熟悉项 `enabled(famOk)`。
+   *   页签内形态下本组件就是"刷歌页顶栏"，所以菜单也从这里出。
+   */
+  @Param showModeMenu: boolean = false;
+  /** 模式菜单是否展开。 */
+  @Local modeMenuOpen: boolean = false;
   /**
    * 共享播放意图（`AppStorageV2`）—— 右上角这颗按钮靠它把「打开歌曲菜单」传给
    * 真正挂弹层的 `ControlAreaComponent`（本组件被挂两处，不做父子参数链）。
@@ -78,9 +90,102 @@ export struct TopAreaComponent {
     AppStorageV2.connect(PlayerExpandState, AppStorageKeys.PLAYER_EXPAND_STATE,
       () => new PlayerExpandState())!;
 
+  /**
+   * 推荐模式菜单（无界 `PlayerPage.recModeMenu`）。
+   * 三个模式：常规(0) / 熟悉(1) / 探索(2)；「熟悉」样本不足时置灰并说明。
+   */
+  @Builder
+  private ModeMenu() {
+    Menu() {
+      ForEach(this.modeOptions(), (opt: ModeOption) => {
+        MenuItem({
+          content: opt.label,
+          symbolEndIcon: this.currentMode() === opt.value
+            ? new SymbolGlyphModifier($r('sys.symbol.checkmark'))
+            : undefined
+        })
+          .enabled(opt.enabled)
+          .onClick((): void => {
+            if (!opt.enabled) {
+              return;
+            }
+            this.applyMode(opt.value);
+            this.modeMenuOpen = false;
+          })
+      }, (opt: ModeOption) => 'mode_' + opt.value)
+    }
+  }
+
+  private currentMode(): number {
+    try {
+      return MusicStoreService.getInstance().getFeedMode();
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  private applyMode(mode: number): void {
+    if (this.currentMode() === mode) {
+      return;
+    }
+    MusicStoreService.getInstance().setFeedMode(mode);
+    Logger.info(TopAreaComponent.logTag, `feed mode -> ${mode}`);
+  }
+
+  private modeOptions(): ModeOption[] {
+    const out: ModeOption[] = [];
+    const favoriteCount: number = TopAreaComponent.favoriteCount();
+    const regular: ModeOption = new ModeOption();
+    regular.value = 0;
+    regular.label = '常规模式';
+    out.push(regular);
+    const familiar: ModeOption = new ModeOption();
+    familiar.value = 1;
+    familiar.enabled = favoriteCount >= 20;
+    familiar.label = familiar.enabled ? '熟悉模式' : '熟悉模式（收藏多一些歌后可用）';
+    out.push(familiar);
+    const explore: ModeOption = new ModeOption();
+    explore.value = 2;
+    explore.label = '探索模式';
+    out.push(explore);
+    return out;
+  }
+
+  private static favoriteCount(): number {
+    try {
+      return MusicStoreService.getInstance().getFavorites().length;
+    } catch (e) {
+      return 0;
+    }
+  }
+
   /** Renders back and song-menu row with safe-area aware trailing padding. */
   build() {
     Row() {
+      if (this.showModeMenu) {
+        SymbolGlyph($r('sys.symbol.line_3_horizontal'))
+          .fontSize(24)
+          .fontWeight(FontWeight.Regular)
+          .fontColor([$r('app.color.play_text_color')])
+          .accessibilityText('推荐模式')
+          .accessibilityLevel('yes')
+          .onClick((): void => {
+            this.modeMenuOpen = !this.modeMenuOpen;
+          })
+          .bindPopup(this.modeMenuOpen, {
+            builder: (): void => {
+              this.ModeMenu();
+            },
+            placement: Placement.BottomLeft,
+            enableArrow: false,
+            radius: 16,
+            onStateChange: (event): void => {
+              if (!event.isVisible) {
+                this.modeMenuOpen = false;
+              }
+            }
+          })
+      }
       if (this.showBack) {
         Image($r('app.media.ic_back_down'))
           .width(24)
@@ -114,4 +219,13 @@ export struct TopAreaComponent {
         Math.max(0, this.windowInfo.titleButtonWidthVp - 24) : 0,
     })
   }
+}
+
+/** 推荐模式菜单项（顶栏用）。 */
+class ModeOption {
+  /** 0 = 常规 / 1 = 熟悉 / 2 = 探索。 */
+  value: number = 0;
+  label: string = '';
+  /** 是否可选（「熟悉」样本不足时置灰）。 */
+  enabled: boolean = true;
 }
