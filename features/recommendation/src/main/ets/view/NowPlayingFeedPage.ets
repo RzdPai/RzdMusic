@@ -263,6 +263,8 @@ const FEED_BOARD_WINDOW_MAX: number = 100;
 
 /** **收尾保护①**：页码硬上界。 */
 const FEED_MAX_PAGES: number = 8;
+/** 「熟悉模式」可选所需的最少收藏数（无界口径：样本够了才给这个入口，否则置灰并说明）。 */
+const FEED_FAMILIAR_MIN_FAVORITES: number = 20;
 
 /**
  * **收尾保护②**：连续这么多次"0 首新歌 / 请求失败"就停手。
@@ -684,6 +686,15 @@ class FeedModeOption {
   /** 0 = 常规 / 1 = 熟悉 / 2 = 探索。 */
   value: number = 0;
   label: string = '';
+  /**
+   * 是否可选。
+   * ★ 2026-12-12（对标无界 `MenuItem.enabled(false)` + "熟悉（收藏多一些歌后可用）"）：
+   *   「熟悉模式」依赖足够多的收藏/常听样本，样本不足时**置灰并说明原因**，
+   *   而不是让用户选完发现推荐很奇怪。
+   */
+  enabled: boolean = true;
+  /** 不可选时的补充说明（拼在 label 原有括号里用）。 */
+  hint: string = '';
 }
 
 enum FeedOrigin {
@@ -1748,29 +1759,51 @@ export struct NowPlayingFeedPage {
             ? new SymbolGlyphModifier($r('sys.symbol.checkmark'))
             : undefined
         })
+          .enabled(opt.enabled)
           .onClick((): void => {
+            if (!opt.enabled) {
+              return;
+            }
             this.applyFeedMode(opt.value);
           })
       }, (opt: FeedModeOption) => 'feed_mode_' + opt.value)
     }
   }
 
-  /** 三个模式（顺序固定：常规 / 熟悉 / 探索）。 */
+  /**
+   * 三个模式（顺序固定：常规 / 熟悉 / 探索）。
+   *
+   * ★ 2026-12-12：与无界一致 —— 样本不够时「熟悉」置灰，并在文案里说明
+   * （无界原文："熟悉（收藏多一些歌后可用）"）。
+   */
   private feedModeOptions(): FeedModeOption[] {
     const list: FeedModeOption[] = [];
     const regular = new FeedModeOption();
     regular.value = 0;
     regular.label = '常规模式';
     list.push(regular);
+
+    const favoriteCount: number = this.favoriteCount();
     const familiar = new FeedModeOption();
     familiar.value = 1;
-    familiar.label = '熟悉模式';
+    familiar.enabled = favoriteCount >= FEED_FAMILIAR_MIN_FAVORITES;
+    familiar.label = familiar.enabled ? '熟悉模式' : '熟悉模式（收藏多一些歌后可用）';
     list.push(familiar);
+
     const explore = new FeedModeOption();
     explore.value = 2;
     explore.label = '探索模式';
     list.push(explore);
     return list;
+  }
+
+  /** 当前收藏总数（「熟悉模式」是否可选的判据）。 */
+  private favoriteCount(): number {
+    try {
+      return this.store.getFavorites().length;
+    } catch (e) {
+      return 0;
+    }
   }
 
   /**
