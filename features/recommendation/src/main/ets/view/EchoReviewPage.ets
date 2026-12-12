@@ -111,7 +111,7 @@ export class EchoFavorite {
   img: string = '';
 }
 
-class EchoTopSong {
+export class EchoTopSong {
   name: string = '';
   singer: string = '';
   img: string = '';
@@ -129,7 +129,7 @@ class EchoTopSong {
   record: PlayedSongRecord = new PlayedSongRecord();
 }
 
-class EchoTopArtist {
+export class EchoTopArtist {
   name: string = '';
   img: string = '';
   count: number = 0;
@@ -138,7 +138,7 @@ class EchoTopArtist {
   source: string = '';
 }
 
-class EchoTopAlbum {
+export class EchoTopAlbum {
   name: string = '';
   img: string = '';
   count: number = 0;
@@ -154,7 +154,7 @@ class EchoTopAlbum {
  * `offset` 是相对**当前月**的偏移（0 = 本月，-1 = 上月…），正好就是 `monthOffset` 的口径，
  * 所以选中某一项 = `this.monthOffset = item.offset`（见 `jumpToMonth`）。
  */
-class MonthOption {
+export class MonthOption {
   year: number = 0;
   month: number = 0;
   offset: number = 0;
@@ -226,7 +226,7 @@ function two(n: number): string {
 }
 
 /** 本月起止（本地时区）。 */
-class MonthRange {
+export class MonthRange {
   year: number = 0;
   month: number = 0;
   start: number = 0;
@@ -234,7 +234,7 @@ class MonthRange {
   label: string = '';
 }
 
-function monthRangeOf(offsetMonths: number): MonthRange {
+export function monthRangeOf(offsetMonths: number): MonthRange {
   const now: Date = new Date();
   const d: Date = new Date(now.getFullYear(), now.getMonth() + offsetMonths, 1, 0, 0, 0, 0);
   const range: MonthRange = new MonthRange();
@@ -334,7 +334,7 @@ export struct EchoReviewPage {
 
   /** 上个月对比文案（官方那句「是上个月的 X 倍」）。 */
   /** 本月新增收藏（`PlayedSongRecord.time` 即收藏时间），最多 6 首。 */
-  private static collectNewFavorites(store: MusicStoreService, range: MonthRange): EchoFavorite[] {
+  public static collectNewFavorites(store: MusicStoreService, range: MonthRange): EchoFavorite[] {
     const result: EchoFavorite[] = [];
     const favs: PlayedSongRecord[] = store.getFavorites();
     for (let i: number = 0; i < favs.length && result.length < 6; i++) {
@@ -360,7 +360,7 @@ export struct EchoReviewPage {
   }
 
   /** 纯函数：把记录聚合成一段统计。 */
-  private static buildStats(all: PlayedSongRecord[], range: MonthRange, prev: MonthRange): EchoStats {
+  public static buildStats(all: PlayedSongRecord[], range: MonthRange, prev: MonthRange): EchoStats {
     const out: EchoStats = new EchoStats();
     out.hourBuckets = [];
     for (let i: number = 0; i < HOURS_IN_DAY; i++) {
@@ -540,7 +540,7 @@ export struct EchoReviewPage {
     return out;
   }
 
-  private static pickSongs(counts: Map<string, number>, imgs: Map<string, string>,
+  public static pickSongs(counts: Map<string, number>, imgs: Map<string, string>,
     sources: Map<string, string>, records: Map<string, PlayedSongRecord>, total: number): EchoTopSong[] {
     const out: EchoTopSong[] = [];
     const used: Set<string> = new Set();
@@ -574,7 +574,7 @@ export struct EchoReviewPage {
     return out;
   }
 
-  private static pickArtists(counts: Map<string, number>, imgs: Map<string, string>,
+  public static pickArtists(counts: Map<string, number>, imgs: Map<string, string>,
     sources: Map<string, string>, total: number): EchoTopArtist[] {
     const out: EchoTopArtist[] = [];
     const used: Set<string> = new Set();
@@ -602,7 +602,7 @@ export struct EchoReviewPage {
     return out;
   }
 
-  private static pickAlbums(counts: Map<string, number>, imgs: Map<string, string>,
+  public static pickAlbums(counts: Map<string, number>, imgs: Map<string, string>,
     sources: Map<string, string>, ids: Map<string, string>, singers: Map<string, string>): EchoTopAlbum[] {
     const out: EchoTopAlbum[] = [];
     const used: Set<string> = new Set();
@@ -640,7 +640,7 @@ export struct EchoReviewPage {
    * @param selected 当前选中的月份区间（用它换算每个候选月份的 offset）
    * @param selectedOffset 当前选中的 monthOffset
    */
-  private static buildMonthOptions(all: PlayedSongRecord[], selected: MonthRange,
+  public static buildMonthOptions(all: PlayedSongRecord[], selected: MonthRange,
     selectedOffset: number): MonthOption[] {
     const seen: Set<string> = new Set();
     const list: MonthOption[] = [];

@@ -55,7 +55,7 @@ import {
 import { dispatchShellPlaybackIntent, LXSourceHost, PlaybackPage, PlaybackPageCoverContent, PlayerViewModel, warmUpLxSources,
   prewarmCurrentSongMesh } from 'player';
 import { RecommendPage } from 'recommendation';
-import { EchoReviewPage } from 'recommendation';
+import { EchoV2Page } from 'recommendation';
 // 銆岀幇鍦ㄥ氨鍚€嶏細搴曟爮绗?2 涓〉绛撅紙鎺ㄨ崘 / **鐜板湪灏卞惉** / 鍥炲搷 / 鎴戠殑锛夈€?
 import { NowPlayingFeedPage } from 'recommendation';
 import {
@@ -3271,7 +3271,7 @@ struct Index {
     if (this.tabCfg().echo) {
     TabContent() {
       Column() {
-        EchoReviewPage({ scrollTopCommand: this.tabScrollTopCommands[2] })
+        EchoV2Page({ scrollTopCommand: this.tabScrollTopCommands[2] })
       }
       .width(StyleConstants.FULL_WIDTH)
       .height(StyleConstants.FULL_HEIGHT)
