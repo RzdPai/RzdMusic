@@ -314,7 +314,9 @@ export struct EchoReviewPage {
   /** 重算整页统计（含背景图选择）。 */
   private reload(): void {
     const store: MusicStoreService = this.store;
-    const all: PlayedSongRecord[] = store.getHistory();
+    // ★ 2026-12-12：改用**播放流水**（不去重）—— 以前用 `getHistory()`（按歌去重）
+    //   会把重复播放折叠成一次，导致次数/时长/时段/日历/完播率全部偏小。
+    const all: PlayedSongRecord[] = store.getPlayLog();
     const range: MonthRange = monthRangeOf(this.monthOffset);
     const prev: MonthRange = monthRangeOf(this.monthOffset - 1);
     this.yearLabel = String(range.year) + ' 年';

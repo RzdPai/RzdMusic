@@ -28,7 +28,9 @@ import { Logger } from './Logger';
 const STORE_NAME: string = 'music_store';
 const KEY_RUNTIME_DIAGNOSTICS: string = 'runtime_diagnostics_v1';
 const MAX_RUNTIME_DIAGNOSTICS: number = 5000;
-const KEY_HISTORY: string = 'history_list';const KEY_FAVORITES: string = 'favorite_list';
+const KEY_HISTORY: string = 'history_list';
+/** 播放流水（**不去重**、只追加上限）：回响/统计用它，历史页仍用 `history_list`。 */
+const KEY_PLAY_LOG: string = 'play_log';const KEY_FAVORITES: string = 'favorite_list';
 const KEY_FAVORITE_ARTISTS: string = 'favorite_artists';
 const KEY_FAVORITE_ALBUMS: string = 'favorite_albums';
 const KEY_FAVORITE_PLAYLISTS: string = 'favorite_playlists';
@@ -208,6 +210,8 @@ interface QualityTierHealth {
 
 /** Kept intentionally blank: tier health constants live in SourceFallbackUtil. */
 const MAX_HISTORY: number = 200;
+/** 播放流水上限（约一个月重度使用；超出按最早淘汰）。 */
+const MAX_PLAY_LOG: number = 5000;
 const MAX_SEARCH_HISTORY: number = 15;
 
 /**
@@ -219,6 +223,8 @@ export class MusicStoreService {
   private store: preferences.Preferences | undefined = undefined;
   /** Bumped on every history mutation; observable for UI refresh. */
   @Trace public historyVersion: number = 0;
+  /** 播放流水版本（回响按流水聚合时要跟着刷新）。 */
+  @Trace public playLogVersion: number = 0;
   /** Bumped on every favorite mutation; observable for UI refresh. */
   @Trace public favoriteVersion: number = 0;
   @Trace public favoriteArtistVersion: number = 0;
@@ -522,6 +528,37 @@ export class MusicStoreService {
     }
     this.writeList(KEY_HISTORY, kept);
     this.historyVersion++;
+  }
+
+  /**
+   * 追加一条**播放流水**（不去重）。
+   *
+   * ★★★ 2026-12-12（用户："还有回响页面和回响的记录逻辑也是"）：
+   *   `addHistory()` 是"**按歌去重、最近的排前面**"的最近列表（历史页要用它），
+   *   拿它当回响的数据源会**把重复播放全部折叠掉** ⇒ 次数/时长/时段/日历/完播率全部偏小，
+   *   一首单曲循环 50 次在回响里只算 1 次。
+   *   ⇒ 另存一份**只追加**的流水（上限 {@link MAX_PLAY_LOG} 条），回响按它聚合。
+   * @param record 刚起播的歌曲记录（`time` 应为本次播放时间）
+   */
+  public addPlayEvent(record: PlayedSongRecord): void {
+    const list: PlayedSongRecord[] = this.readList(KEY_PLAY_LOG);
+    list.push(record);
+    if (list.length > MAX_PLAY_LOG) {
+      list.splice(0, list.length - MAX_PLAY_LOG);
+    }
+    this.writeList(KEY_PLAY_LOG, list);
+    this.playLogVersion++;
+  }
+
+  /** 播放流水（旧的在前）。回响/统计专用；历史页请用 {@link getHistory}。 */
+  public getPlayLog(): PlayedSongRecord[] {
+    return this.readList(KEY_PLAY_LOG);
+  }
+
+  /** 清空播放流水（回响"清空记录"时调用）。 */
+  public clearPlayLog(): void {
+    this.writeList(KEY_PLAY_LOG, []);
+    this.playLogVersion++;
   }
 
   /** Clears all play history. */

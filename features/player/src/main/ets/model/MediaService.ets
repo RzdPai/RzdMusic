@@ -649,7 +649,11 @@ export class MediaService {
           this.liveViewController.start(this.resolveSongText(playingSong.title),
             this.resolveSongText(playingSong.singer), playingSong.lyricText);
           if (playingSong.source.length > 0) {
-            MusicStoreService.getInstance().addHistory(MusicStoreService.fromSongItem(playingSong));
+            const rec = MusicStoreService.fromSongItem(playingSong);
+            rec.time = Date.now();
+            MusicStoreService.getInstance().addHistory(rec);
+            // ★ 2026-12-12：回响要用**不去重**的流水（`addHistory` 会按歌折叠，统计会偏小）
+            MusicStoreService.getInstance().addPlayEvent(rec);
             MusicStoreService.getInstance().setLastSong(
               JSON.stringify(MusicStoreService.fromSongItem(playingSong)) || '');
             MusicCardBridge.notify();
