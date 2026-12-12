@@ -64,6 +64,7 @@ import {
   CoverCacheService,
   immersiveMedium
 } from 'musicbasic';
+import { PlayerDataUtil } from '../util/PlayerDataUtil';
 import type { LyricMorphRect } from 'musicbasic';
 import { MusicAppState } from '../model/PlayerModels';
 import { SwitchBannerState } from '../model/SwitchBannerState';
@@ -2046,6 +2047,24 @@ export struct PlaybackPage {
    *   闂佸疇娉曟刊瀵哥箔?**闂佸搫鐗滈崜娆撳吹闁秴鏋佸Λ棰佽兌閻熸繂銆掑顓犵畾缂佸倸妫涢埀顒傛嚀閸熸澘鈻撻幋鐘电當闁挎洍鍋撶憸?*闂佹寧绋戦悧鎰帮綖閸℃鈻旈悗锝呭缁€鍡涙煥濞戞ɑ婀板褍绉电粋鎺楀Ψ閳哄啫绗￠柣鐘遍檷閸婃洟鍩€?0 婵炴垶姊婚崰宥囩箔婢跺顕辨慨妯虹亪閸嬫捇鎮╅幓鎺撶様"闁荤姴娴傞崹杈亹娴ｅ湱顩?闂?
    */
   private onDismissDrag(offsetY: number, ended: boolean, velocityY: number = 0): void {
+    // ★★★ 2026-12-12：页签内形态（无界的「刷歌」）里，竖向滑动**不是关闭**，而是**换歌**：
+    //   无界 `PlayerPage.swipeOn/swiperProgress` 就是这套语义（页签内没有"关闭"这个概念）。
+    //   这里复用已经绑好的 `panOption` 手势，只在 `inTabMode` 时改语义：
+    //   上滑（offsetY < -阈值）⇒ 下一首；下滑（> 阈值）⇒ 上一首；未过阈值不算。
+    if (this.inTabMode) {
+      if (!ended) {
+        return;
+      }
+      const threshold: number = 56;
+      if (offsetY <= -threshold) {
+        PlayerDataUtil.playNext();
+        Logger.info(PlayerExpandState.LOG_TAG, `RzdFeedSwipe next offsetY=${offsetY.toFixed(1)}`);
+      } else if (offsetY >= threshold) {
+        PlayerDataUtil.playPrevious();
+        Logger.info(PlayerExpandState.LOG_TAG, `RzdFeedSwipe prev offsetY=${offsetY.toFixed(1)}`);
+      }
+      return;
+    }
     if (this.isClosing) {
       // 闂佸疇妫勯幊澶娢?2026-10-15闂佹寧绋掓穱铏规崲閺嶃劎鈻旈柍褜鍓涢幃鎵沪闂傚闉嶉梺鍛婃尭缁夐潧危?*闂傚倸鐗婇悷鈺冨垝?* return闂佹寧绋戞總鏃傝姳椤掑嫬鍙?婵炴垶鎸搁鍡樺垔濞差亜缁╅柟顖滃瀹曟娊鎮楅悷鎷屽闁告瑥绻戠粙澶婎吋閸埄鈧偓闂?闁哄鏅滈悷銈呪枎閵忥紕顩?
       //   闂侀潻璐熼崝宥呂涢埡鍕杸婵°倕鎳庡▍鈥斥槈閹绢垰浜鹃梺缁樺姇濠€鍗炍涢弮鈧鏄忋亹閹烘垵骞嬪┑鐐插閸撴繂锕㈡笟鈧弫宥夊醇閻斿鏉归梺鍦焾濞层倖鎱ㄩ埡鍌滎洸闁糕剝鍔忛崑鎾存媴閸濄儲缍勬繛鎴炴尭閿曘儵鎯€閸涙潙绀夐柕濠忕岛閸嬫挻鎷呯憴鍕剁礆闂婎偄娲﹂妵鐐靛姬閸愩劉鏌﹂柍銉ュ暱閺呮悂鏌ㄥ☉姗嗘缂佽鲸绻堝畷锝夘敂閸パ冨箣闂傚倸鐗忔慨椋庘偓鍏哥矙婵?
